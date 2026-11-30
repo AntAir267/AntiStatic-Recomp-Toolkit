@@ -139,7 +139,8 @@ static __attribute__((noinline)) unsigned setjmp_test(int own)
 
 /* EXCEPTIONS AS VISUAL C++ 2008 HAS THEM (Nitronic Rush's MSVCR90), hand-written because this stub
    isn't built by MSVC. eh_cxx: a function with a try block (FuncInfo magic 0x19930522, its
-   __ehhandler stub, a catch(...) funclet returning the place to go on at); the handler does what
+   __ehhandler stub, a catch(...) funclet returning the place to go on at); the handler (the FuncInfo in eax, as
+   the stub leaves it: its first try block's first catch) does what
    MSVCR90's does at the end: calls the funclet with the frame's ebp, then _JumpToContinuation's own
    instructions (unlink the registration, ebp and esp from the frame, jmp eax), which the translator
    finds as a frame-switching jump. eh_seh4: a function with an SEH4 frame (push -2, a scope table
@@ -156,6 +157,7 @@ __attribute__((noinline)) void __cdecl eh_throw2(DWORD code)
 __attribute__((noinline)) void __cdecl eh_throw1(DWORD code) { eh_throw2(code); eh_after_throw++; }
 unsigned __cdecl eh_cxx(void);
 unsigned __cdecl eh_seh4(void);
+unsigned __cdecl eh_cxx3(void);
 __asm__(".intel_syntax noprefix\n"
         ".text\n"
         ".globl _eh_cxx\n_eh_cxx:\n"
@@ -173,7 +175,8 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_cxx_stub:\n  mov eax, offset _eh_cxx_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
         ".globl _eh_cxx_handler\n_eh_cxx_handler:\n"
         "  mov ecx, dword ptr [esp+4]\n  test dword ptr [ecx+4], 6\n  jnz 1f\n"
-        "  mov edx, dword ptr [esp+8]\n  push ebp\n  lea ebp, [edx+0xc]\n  mov eax, offset _eh_cxx_catch\n"
+        "  mov edx, dword ptr [esp+8]\n  push ebp\n  lea ebp, [edx+0xc]\n"
+        "  mov eax, dword ptr [eax+16]\n  mov eax, dword ptr [eax+16]\n  mov eax, dword ptr [eax+12]\n"
         "  call eax\n  pop ebp\n  mov edx, dword ptr [esp+8]\n  push edx\n  push eax\n  call _eh_jump_to_cont\n"
         "1:\n  mov eax, 1\n  ret\n"
         "_eh_jump_to_cont:\n"
@@ -181,6 +184,27 @@ __asm__(".intel_syntax noprefix\n"
         "  mov dword ptr [ebp-4], eax\n  mov ebx, dword ptr fs:[0]\n  mov eax, dword ptr [ebx]\n"
         "  mov dword ptr fs:[0], eax\n  mov eax, dword ptr [ebp+8]\n  mov ebx, dword ptr [ebp+0xc]\n"
         "  mov ebp, dword ptr [ebp-4]\n  mov esp, dword ptr [ebx-4]\n  jmp eax\n"
+        /* eh_cxx3: the same try block in a Visual C++ 2005+ frame set up by __EH_prolog3 (the
+           handler stub passed in eax: `push N; mov eax, stub; call`) and torn down by
+           __EH_epilog3 (`push ecx; ret`); both as MSVC's are, the security cookie a constant */
+        ".globl _eh_cxx3\n_eh_cxx3:\n"
+        "  push 8\n  mov eax, offset _eh_cxx3_stub\n  call _eh_prolog3\n"
+        "  mov dword ptr [ebp-4], 0\n  mov dword ptr [ebp-0x14], 0x71\n"
+        "  push 0xe06d7363\n  call _eh_throw1\n  add esp, 4\n  mov dword ptr [ebp-0x14], 0\n"
+        "_eh_cxx3_cont:\n"
+        "  mov dword ptr [ebp-4], -1\n  mov eax, dword ptr [ebp-0x14]\n  add eax, 0x3000\n"
+        "  call _eh_epilog3\n  ret\n"
+        "_eh_cxx3_catch:\n  mov eax, offset _eh_cxx3_cont\n  ret\n  int3\n  int3\n"
+        "_eh_cxx3_stub:\n  mov eax, offset _eh_cxx3_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
+        "_eh_prolog3:\n"
+        "  push eax\n  push dword ptr fs:[0]\n  mov eax, dword ptr [esp+0xc]\n  mov dword ptr [esp+0xc], ebp\n"
+        "  lea ebp, [esp+0xc]\n  sub esp, eax\n  push ebx\n  push esi\n  push edi\n"
+        "  mov eax, 0x5a5a1234\n  xor eax, ebp\n  push eax\n  mov dword ptr [ebp-0x10], esp\n"
+        "  push dword ptr [ebp-4]\n  mov dword ptr [ebp-4], -1\n  lea eax, [ebp-0xc]\n"
+        "  mov dword ptr fs:[0], eax\n  ret\n"
+        "_eh_epilog3:\n"
+        "  mov ecx, dword ptr [ebp-0xc]\n  mov dword ptr fs:[0], ecx\n  pop ecx\n  pop edi\n  pop edi\n"
+        "  pop esi\n  pop ebx\n  mov esp, ebp\n  pop ebp\n  push ecx\n  ret\n"
         ".globl _eh_seh4\n_eh_seh4:\n"
         "  push ebp\n  mov ebp, esp\n  push -2\n  .byte 0x68\n  .long _eh_seh4_table\n  .byte 0x68\n  .long _eh_seh4_handler\n"
         "  mov eax, dword ptr fs:[0]\n  push eax\n  push esi\n  sub esp, 8\n"
@@ -205,6 +229,9 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_cxx_unwind:\n  .long -1, 0\n"
         "_eh_cxx_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxx_handlers\n"
         "_eh_cxx_handlers:\n  .long 0, 0, 0, _eh_cxx_catch\n"
+        "_eh_cxx3_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_cxx3_tryblocks, 0, 0, 0, 0\n"
+        "_eh_cxx3_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxx3_handlers\n"
+        "_eh_cxx3_handlers:\n  .long 0, 0, 0, _eh_cxx3_catch\n"
         "_eh_seh4_table:\n  .long -2, 0, -0x24, 0\n  .long -2, _eh_seh4_filter, _eh_seh4_except\n"
         ".text\n.att_syntax\n"
         ".section .drectve\n.ascii \" -export:eh_cxx_handler -export:eh_throw1\"\n.text\n");
@@ -471,6 +498,7 @@ void __stdcall start(void)
     line("setjmp_own", setjmp_test(1));
     line("eh_cxx_catch_resumes", eh_cxx());
     line("eh_seh4_except_resumes", eh_seh4());
+    line("eh_cxx3_catch_resumes", eh_cxx3());
     line("eh_after_throw", eh_after_throw);
     sound_test();
     miles_test();

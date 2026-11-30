@@ -722,13 +722,16 @@ class FuncGen:
 
     def resume_at(self):
         """The places a catch / __except of this function goes on at: those of the exception
-        registration (handler stub or scope table) its prologue pushes."""
+        registration (handler stub or scope table) its prologue pushes, or hands __EH_prolog3 in
+        eax (Visual C++ 2005+: `push N; mov eax, stub; call __EH_prolog3`; from pcrecomp 09f127a)."""
         if not self.prog.eh_places and not self.prog.setjmp_places:
             return []
         out = set(self.prog.setjmp_places.get(self.f.entry, ()))   # (after its setjmp calls)
         for i in self.f.insns.values():
             if split_prefix(i.mn)[1] == 'push' and i.ops and i.ops[0][0] == 'i':
                 out |= self.prog.eh_places.get(i.ops[0][1], set())
+            elif i.mn == 'mov' and len(i.ops) == 2 and i.ops[0][0] == 'r' and i.ops[1][0] == 'i':
+                out |= self.prog.eh_places.get(i.ops[1][1], set())
         return sorted(out)
 
     # -------------------------------------------------- x87 stack in locals (tools/fpustack.py)
@@ -749,6 +752,9 @@ class FuncGen:
             if ev:
                 uses = True
             eff[a] = fpustack.net(ev)
+            if P.trig_follow and (P.trig_follow is True or f.entry in P.trig_follow) and \
+                    any(k == 'helper' and arg in fpustack.VARIABLE for k, arg, _r, _s in ev):
+                eff[a] = None               # (build config FPU_TRIG_FOLLOW: the stack stays in the record)
             if 'unsupported(c' in text:
                 ok = False
             i = f.insns[a]
@@ -1851,6 +1857,7 @@ class Program:
         self.tables = []                    # movable fixed-size tables (builds/*.py TABLES)
         self.hooks = {}                     # function -> name of a runtime hook run at its entry
         self.icall_fpu = {}                 # call-through-pointer address -> x87 stack effect (builds/*.py ICALL_FPU)
+        self.trig_follow = False            # build config FPU_TRIG_FOLLOW: True or functions (fpustack.VARIABLE)
         self.eh_places = {}                 # registration pushed -> places its handlers go on at (tools/eh.py)
         self.setjmp_places = {}             # function -> the places after its setjmp calls (recomp.setjmp_places)
         self.inline = {}                    # function -> kind, for runtime helpers done in place

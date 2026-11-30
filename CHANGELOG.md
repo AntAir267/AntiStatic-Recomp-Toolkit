@@ -3,6 +3,36 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.63 (2026-11-30)
+
+From pcrecomp's 11-28..11-30 work (MIT; reviewed whole, the ideas written here in our translator):
+- **A C++ catch in a Visual C++ 2005+ `__EH_prolog3` function resumes** (translator/codegen.py, from
+  pcrecomp 09f127a): such a function hands its handler stub to `__EH_prolog3` in eax (`push N; mov eax,
+  stub; call`) rather than pushing it, so it got no resume points and a throw it caught stopped the game
+  ("nonlocal jump ... which no live function holds"). The stub game's new `eh_cxx3` (a frame made by
+  `__EH_prolog3`, torn down by `__EH_epilog3`'s `push ecx; ret`) checks it, and fails without the fix.
+- **A computed jump into a run of one-byte copies** (translator/discover.py, from pcrecomp 182c09d):
+  `and r, M; neg r; add r, imm; jmp r`, the tail of AMD's MMX memcpy (memcpy_amd, inlined as appMemcpy in
+  Unreal Engine 2 code), becomes a switch over imm-0..imm-M; it was an indirect jump the runtime could not
+  follow. Self-test case `case_copy_run`.
+- **`FPU_TRIG_FOLLOW`** (build config): a function whose `fptan`/`fsincos` gets an argument past 2^63
+  (nothing pushed, as Crazy Taxi does: pcrecomp's case) keeps the x87 stack in the record and follows
+  the CPU; elsewhere that still stops the game, now naming the setting.
+- **The self-test has pcrecomp's lifter cases as of c15bbe6**: 419, from 375; all match (the fsincos
+  case through `FPU_TRIG_FOLLOW`).
+- Looked at and already so here: bt/bts/btr/btc's carry for a following sbb/adc (our liveness keeps
+  it), wrapping multiplies and negations (our products are 64-bit or unsigned, negation `0u - x`; no
+  -fwrapv needed), `push reg; ret` (a return here), the SSE integer ops of cd10420, setjmp/longjmp
+  through msvcrt imports, Direct3D's 24-bit x87 precision (the bridges pass FPU_PRESERVE and set the
+  program's own control word), CPUID leaf 7 (ours answers a Pentium III: zeros). Not taken: the x64
+  lifter, Direct3D 3-6 on Direct3D 11 and their native DirectDraw hooks (ours is d3d7 on Vulkan), one
+  present window, a stick-driven mouse pointer (the ports keep menus on the D-pad), DirectPlay over TCP
+  and a 256-colour GDI palette device (no port needs them yet), SteamStub and PopCap DRM unwrappers,
+  their DOS work.
+- **Regenerate**: a program built with Visual C++ 2005 or later (`__EH_prolog3` functions with a catch
+  gain resume points) or containing memcpy_amd; others translate the same. No baselines to re-record
+  where the translation is unchanged.
+
 ## v0.2.62 (2026-11-26)
 
 - **Our Vulkan renderer's Reset keeps what DXVK's keeps** (`runtime/vk9/vk_d3d9.c`): the vertex declaration

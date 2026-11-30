@@ -21,6 +21,7 @@ setjmp_imported 7241
 setjmp_own 1241
 eh_cxx_catch_resumes 4177
 eh_seh4_except_resumes 8290
+eh_cxx3_catch_resumes 12401
 eh_after_throw 0
 ds_create 1
 ds_buffer 1

@@ -445,6 +445,8 @@ def main():
     prog.inline = dict(getattr(cfg, 'INLINE', {}))
     prog.set_consts(getattr(cfg, 'CONSTS', {}))
     prog.icall_fpu = dict(getattr(cfg, 'ICALL_FPU', {}))
+    tf = getattr(cfg, 'FPU_TRIG_FOLLOW', False)
+    prog.trig_follow = True if tf is True else set(tf or ())
     # (one instruction, or a list of them sharing one runtime-set operand address)
     prog.mem_overrides = {a: n for n, (at, orig) in getattr(cfg, 'MEM_OVERRIDES', {}).items()
                           for a in (at if isinstance(at, (list, tuple)) else [at])}

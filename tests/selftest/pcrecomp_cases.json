@@ -308,6 +308,22 @@
    },
    "source": "bsr.f0"
   },
+  "case_pc_bt_adc": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 1025,
+   "mem": {},
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 4,
+    "ecx": 7,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "bt.adc"
+  },
   "case_pc_bt_mem_bitstring_clear": {
    "emulator_gap": null,
    "known": null,
@@ -395,6 +411,38 @@
     "esi": 268435456
    },
    "source": "btr.imm"
+  },
+  "case_pc_btr_sbb_sign_clear": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 1025,
+   "mem": {},
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 16387,
+    "edi": 268435712,
+    "edx": 4660,
+    "esi": 268435456
+   },
+   "source": "btr.sbb.sign-clear"
+  },
+  "case_pc_btr_sbb_sign_set": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 1025,
+   "mem": {},
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 49155,
+    "edi": 268435712,
+    "edx": 4660,
+    "esi": 268435456
+   },
+   "source": "btr.sbb.sign-set"
   },
   "case_pc_bts_mem_bitstring": {
    "emulator_gap": null,
@@ -826,6 +874,60 @@
     "esi": 268435456
    },
    "source": "div.r8"
+  },
+  "case_pc_fdivp_zero": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000000000000840000000000000000000000000000000000000000000000000"
+   },
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 3,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "fdivp.zero"
+  },
+  "case_pc_fdivp_zero_zero": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 3,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "fdivp.zero-zero"
+  },
+  "case_pc_fdivrp_zero": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "000000000000000000000000000000c000000000000000000000000000000000"
+   },
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 3,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "fdivrp.zero"
   },
   "case_pc_fld_m80": {
    "emulator_gap": null,
@@ -1571,6 +1673,24 @@
    },
    "source": "fsin.c2"
   },
+  "case_pc_fsin_huge": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "003d9160e458e1c3000000000000000000000000000000000000000000000000"
+   },
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 3,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "fsin.huge"
+  },
   "case_pc_fsincos": {
    "emulator_gap": null,
    "known": null,
@@ -1588,6 +1708,24 @@
     "esi": 268435456
    },
    "source": "fsincos"
+  },
+  "case_pc_fsincos_huge": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "003d9160e458e143000000000000000000000000000000000000000000000000"
+   },
+   "regs": {
+    "eax": 16,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 3,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "fsincos.huge"
   },
   "case_pc_fstp_m80": {
    "emulator_gap": null,
@@ -4025,6 +4163,42 @@
    },
    "source": "sse.orps"
   },
+  "case_pc_sse_paddb": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddb"
+  },
+  "case_pc_sse_paddb_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddb.int"
+  },
   "case_pc_sse_paddd": {
    "emulator_gap": null,
    "known": null,
@@ -4060,6 +4234,78 @@
     "esi": 268435456
    },
    "source": "sse.paddd.int"
+  },
+  "case_pc_sse_paddq": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddq"
+  },
+  "case_pc_sse_paddq_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddq.int"
+  },
+  "case_pc_sse_paddw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddw"
+  },
+  "case_pc_sse_paddw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.paddw.int"
   },
   "case_pc_sse_pcmpeqb": {
    "emulator_gap": null,
@@ -4529,6 +4775,78 @@
    },
    "source": "sse.pmovmskb.int"
   },
+  "case_pc_sse_pmuludq": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pmuludq"
+  },
+  "case_pc_sse_pmuludq_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pmuludq.int"
+  },
+  "case_pc_sse_pmuludq_mem": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pmuludq.mem"
+  },
+  "case_pc_sse_pmuludq_mem_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pmuludq.mem.int"
+  },
   "case_pc_sse_pshufd": {
    "emulator_gap": null,
    "known": null,
@@ -4564,6 +4882,114 @@
     "esi": 268435456
    },
    "source": "sse.pshufd.int"
+  },
+  "case_pc_sse_pshufhw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshufhw"
+  },
+  "case_pc_sse_pshufhw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshufhw.int"
+  },
+  "case_pc_sse_pshuflw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshuflw"
+  },
+  "case_pc_sse_pshuflw_0": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshuflw.0"
+  },
+  "case_pc_sse_pshuflw_0_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshuflw.0.int"
+  },
+  "case_pc_sse_pshuflw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.pshuflw.int"
   },
   "case_pc_sse_pslld_imm": {
    "emulator_gap": null,
@@ -5033,6 +5459,186 @@
    },
    "source": "sse.psrlw.sat.int"
   },
+  "case_pc_sse_psubb": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubb"
+  },
+  "case_pc_sse_psubb_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubb.int"
+  },
+  "case_pc_sse_psubq": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubq"
+  },
+  "case_pc_sse_psubq_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubq.int"
+  },
+  "case_pc_sse_psubw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubw"
+  },
+  "case_pc_sse_psubw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.psubw.int"
+  },
+  "case_pc_sse_punpckhbw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhbw"
+  },
+  "case_pc_sse_punpckhbw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhbw.int"
+  },
+  "case_pc_sse_punpckhdq": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhdq"
+  },
+  "case_pc_sse_punpckhdq_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhdq.int"
+  },
   "case_pc_sse_punpckhqdq": {
    "emulator_gap": null,
    "known": null,
@@ -5051,6 +5657,150 @@
    },
    "source": "sse.punpckhqdq"
   },
+  "case_pc_sse_punpckhwd": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhwd"
+  },
+  "case_pc_sse_punpckhwd_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckhwd.int"
+  },
+  "case_pc_sse_punpcklbw": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklbw"
+  },
+  "case_pc_sse_punpcklbw_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklbw.int"
+  },
+  "case_pc_sse_punpcklbw_mem": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklbw.mem"
+  },
+  "case_pc_sse_punpcklbw_mem_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklbw.mem.int"
+  },
+  "case_pc_sse_punpckldq": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckldq"
+  },
+  "case_pc_sse_punpckldq_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpckldq.int"
+  },
   "case_pc_sse_punpcklqdq": {
    "emulator_gap": null,
    "known": null,
@@ -5068,6 +5818,42 @@
     "esi": 268435456
    },
    "source": "sse.punpcklqdq"
+  },
+  "case_pc_sse_punpcklwd": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "0000c03f000010c07684df500000c07f0000003f000010c0000000800000f840000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklwd"
+  },
+  "case_pc_sse_punpcklwd_int": {
+   "emulator_gap": null,
+   "known": null,
+   "mask": 3285,
+   "mem": {
+    "0": "07000000f7ffffffffffff7f0000008064000000ffffffff0000000000000100000020400000e0bf803f000000000000"
+   },
+   "regs": {
+    "eax": 4294967173,
+    "ebp": 0,
+    "ebx": 128,
+    "ecx": 305419896,
+    "edi": 268435712,
+    "edx": 0,
+    "esi": 268435456
+   },
+   "source": "sse.punpcklwd.int"
   },
   "case_pc_sse_pxor": {
    "emulator_gap": null,
@@ -6540,6 +7326,6 @@
    "source": "xor.self"
   }
  },
- "commit": "2adc02f",
+ "commit": "c15bbe6",
  "skipped": {}
 }

@@ -192,6 +192,30 @@ class Discovery:
     def _prev(self, body_ends, a):
         return body_ends.get(a)
 
+    def copy_run_jump(self, f, i, body_ends):
+        """`and r, M; neg r; add r, imm; jmp r` (AMD's MMX memcpy, memcpy_amd, inlined as appMemcpy
+        in Unreal Engine 2 code: the tail jumps into a run of one-byte movsb so that M - k more run
+        to its end): the targets imm - 0 .. imm - M, each an instruction (from pcrecomp 182c09d).
+        Returns (None, count, targets, 'copy run') or None."""
+        r = i.ops[0][1]
+        p3 = self._prev(body_ends, i.addr)
+        p2 = p3 and self._prev(body_ends, p3.addr)
+        p1 = p2 and self._prev(body_ends, p2.addr)
+        if not (p1 and p2 and p3):
+            return None
+        def on_r(p, m):
+            return p.mn == m and p.ops and p.ops[0][0] == 'r' and _same_reg(p.ops[0][1], r)
+        if not (on_r(p1, 'and') and p1.ops[1][0] == 'i' and on_r(p2, 'neg') and on_r(p3, 'add')
+                and p3.ops[1][0] == 'i'):
+            return None
+        mask, end = p1.ops[1][1], p3.ops[1][1] & 0xffffffff
+        if not 0 < mask <= 64:
+            return None
+        targets = [end - k for k in range(mask + 1)]
+        if not all(self.dec.in_text(t) and self.dec.at(t) for t in targets):
+            return None
+        return None, mask + 1, targets, 'copy run'
+
     def jump_table(self, f, i, body_ends):
         """jmp dword ptr [idx*4 + table]: returns (table, count, targets, how) or None."""
         if i.addr in self.jt_override:
@@ -385,7 +409,8 @@ class Discovery:
                 elif op[0] == 'm' and op[3] is None and op[4] is None and op[6] in self.iat:
                     f.import_tails[a] = op[6]
                 else:
-                    jt = self.jump_table(f, i, body_ends) if op[0] == 'm' else None
+                    jt = self.jump_table(f, i, body_ends) if op[0] == 'm' else \
+                        self.copy_run_jump(f, i, body_ends) if op[0] == 'r' else None
                     if jt and jt[3] != 'config' and all(t in known and t != entry for t in jt[2]):
                         # a table of functions (also called through elsewhere): a tail call. A table
                         # the build lists in JUMP_TABLES stays a bounded switch of tail calls.
@@ -394,8 +419,9 @@ class Discovery:
                     elif jt:
                         table, count, targets, how = jt
                         f.jtables[a] = targets
-                        f.jt_info[a] = (table, count, how)
-                        self.table_ends.add(table + 4 * count)
+                        if table is not None:   # (a copy run's jump has no table in memory)
+                            f.jt_info[a] = (table, count, how)
+                            self.table_ends.add(table + 4 * count)
                         if how == 'scan' or how == 'and mask':
                             # entries an index can never select may be neighbouring data
                             targets = [t for t in targets if dec.in_text(t) and dec.at(t)]

@@ -490,7 +490,7 @@ void fpu_locals_push_check(CPU *c, uint32_t want_top)
 {
     if (c->ftop != want_top)
         fatal("fptan/fsincos on an argument past 2^63 (nothing pushed) in a function whose x87 stack "
-              "the translator keeps in locals: not followed");
+              "the translator keeps in locals: list the function in the build config's FPU_TRIG_FOLLOW");
 }
 
 void fpu_depth_fail(CPU *c, uint32_t at)

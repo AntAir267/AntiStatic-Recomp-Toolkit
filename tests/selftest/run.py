@@ -100,6 +100,9 @@ def translate(exe_path, syms, case_names):
         fh.write('MODULES = [dict(file="selftest.exe", sha256="%s")]\n' % sha)
         fh.write('EXTRA_ENTRIES = [%s]\n' % ', '.join('0x%x' % a for a in entries))
         fh.write('NOT_ENTRIES = []\nJUMP_TABLES = {}\nNORETURN_IMPORTS = []\n')
+        # pcrecomp's fsincos past 2^63 (nothing pushed): followed only in a function the build lists
+        follow = [syms[n] for n in ('case_pc_fsincos_huge',) if n in syms]
+        fh.write('FPU_TRIG_FOLLOW = [%s]\n' % ', '.join('0x%x' % a for a in follow))
     gen = os.path.join(BUILD, 'gen')
     os.makedirs(gen, exist_ok=True)
     py = os.environ.get('PYTHON', sys.executable)

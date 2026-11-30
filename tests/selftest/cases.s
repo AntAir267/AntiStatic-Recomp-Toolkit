@@ -695,6 +695,24 @@ call_next_b:
         mov [R + 4], esp
         ret
 
+# a computed jump into a run of one-byte copies: 0..3 more bytes copied by where it lands (AMD's
+# MMX memcpy tail, `and; neg; add; jmp reg`: pcrecomp 182c09d)
+case_copy_run:
+        mov esi, offset S + 0x300
+        mov edi, offset R + 0x40
+        mov dword ptr [edi], 0
+        and ecx, 3
+        neg ecx
+        add ecx, offset copy_run_end
+        jmp ecx
+        movsb
+        movsb
+        movsb
+copy_run_end:
+        mov [R + 0], esi
+        mov [R + 4], edi
+        ret
+
 # the SSE bitwise ops on whole registers and movq on xmm (xboxrecomp 27ce783: they vanished there)
 case_sse_logic:
         movdqu xmm0, [S + 0]

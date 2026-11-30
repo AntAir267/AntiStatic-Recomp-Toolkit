@@ -28,7 +28,9 @@ HELPERS = {                                 # helper -> stack effect
     'fpu_fsincos': 1, 'fpu_fscale': 0, 'fpu_fsin': 0, 'fpu_fcos': 0, 'fpu_fbld': 1, 'fpu_fbstp': -1}
 UNKNOWN = ('fpu_ldenv', 'fpu_stenv', 'fpu_save', 'fpu_rstor', 'fpu_init')
 # push one, except with a finite |x| >= 2^63 (C2 set, nothing pushed): with the stack in locals that
-# can't be followed, so the generated code checks and stops (a real game is never there)
+# can't be followed, so the generated code checks and stops. A game that does it (pcrecomp found one:
+# Crazy Taxi's rotation builders) lists the function in the build config's FPU_TRIG_FOLLOW (or sets it
+# True): such a function keeps the stack in the record, where the CPU's behaviour is followed
 VARIABLE = ('fpu_fptan', 'fpu_fsincos')
 VALUE_ONLY = ('fpu_com', 'fpu_setcw', 'fpu_clex')  # take c but leave the stack alone
 

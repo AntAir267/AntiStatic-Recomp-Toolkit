@@ -42,6 +42,7 @@ Every key but `NAME` and `MODULES` (or `SHA256`) is optional.
 | `CONSTS` | `{name: dict(value=, insns=[...])}` | Immediate values the runtime may change (`rc_<name>`), such as a resolution. |
 | `MEM_OVERRIDES` | `{name: (insn or [insns], address)}` | Fixed memory operands the runtime may point elsewhere (`rm_<name>`), such as a per-frame constant. |
 | `ICALL_FPU` | `{call_addr: delta}` | A call through a pointer that changes the x87 stack depth by `delta`. |
+| `FPU_TRIG_FOLLOW` | `[func_addr, ...]` or `True` | Functions whose `fptan`/`fsincos` may get an argument past 2^63, which pushes nothing (C2 set): they keep the x87 stack in the CPU record so that is followed as the CPU does. Elsewhere the stack is in C locals and such a call stops the game, naming this setting. |
 | `FRAME_STEPS` | `{insn: 'add' / 'lerp' / 'pow' / 'dither', ...}` | Per-frame amounts scaled to the game's clock when it runs above its designed frame rate (`_st0` suffix: the amount is the result left in ST(0)). |
 | `FRAME_COUNTS` | `{insn: 'imm' / 'mem'}` | Counts of frames scaled the same way. |
 | `REWRITES` | `'rewrites.txt'` | A file (beside the config) listing the functions being rewritten as hand-written C, one hex address a line; each gets the hook `hook_dc_<address>` for its `DECOMP` ([REWRITE.md](REWRITE.md)). |
