@@ -3,6 +3,14 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.64 (2026-11-30)
+
+- **tools/audit_public.py no longer blocks Ballistics' name.** Ballistics (Grin's 2001 racer, hand-written
+  C on this toolkit) is public now, so the toolkit may name it, and Ballistics' own export no longer has
+  to read past the toolkit's rule. The Direct3D 8 Vulkan renderer (runtime/d3d8/vk_d3d8.c and
+  runtime/vk9, v0.2.61) came from Ballistics' renderer and Penguins!' copy of it. Nothing else changes:
+  no regenerate, no baselines.
+
 ## v0.2.63 (2026-11-30)
 
 From pcrecomp's 11-28..11-30 work (MIT; reviewed whole, the ideas written here in our translator):
