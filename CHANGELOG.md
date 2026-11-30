@@ -3,6 +3,16 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.65 (2026-11-30)
+
+- **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox
+  base and games folder (the first three in any case, the folder case-sensitive so `tests/games/`
+  passes), as AntStation's audit does, so both toolkits check alike. The two places the toolkit named
+  the launcher (a v0.2.30 note here and a comment in runtime/win32/main.c) say "a launcher" now, and
+  **the public history was rewritten** without them: every release tag has a new commit ID with the
+  same code. A port pinned by commit ID moves to the new one at its next session (`git fetch --tags`,
+  then the tag); no regenerate, no baselines.
+
 ## v0.2.64 (2026-11-30)
 
 - **tools/audit_public.py no longer blocks Ballistics' name.** Ballistics (Grin's 2001 racer, hand-written
