@@ -3,7 +3,7 @@
    (pad.h), by the rules in GAME-GOALS: user 0 is every connected controller merged and is always
    there, so a controller plugged in at any time works; users 1..3 are players 2..4's
    controllers once split screen has started (pad_players), absent otherwise.
-   From nitronic-native (2026-11-13). NOT RUN WITH A CONTROLLER YET: checked only as far as Nitronic
+   From the Nitronic Rush port (2026-11-13). NOT RUN WITH A CONTROLLER YET: checked only as far as Nitronic
    Rush's start-up calls. Weak: a port's own copy wins. XInput 1.4 and 9.1.0 by name too. */
 #include "runtime.h"
 #include "pad.h"

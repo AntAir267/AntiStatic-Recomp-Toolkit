@@ -704,7 +704,7 @@ void input_key(int dik, int down)
         input_used(0);
 }
 
-/* is a key held now (DIK code)? (from larush-native: a port's own menu code) */
+/* is a key held now (DIK code)? (from the L.A. Rush port: a port's own menu code) */
 int input_key_held(int dik)
 {
     if (dik <= 0 || dik > 255)

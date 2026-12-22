@@ -111,5 +111,39 @@ check('code before a plain stub: mov edx, [esp+8]; mov ecx, edx; call', gs(b'\x9
 check('... mov edx, [esp+8]; lea; xor; add; call', gs(b'\x90' * 8 + edx + lea + b'\x33\xc8\x83\xc0\x04CALL!'), None)
 check('two calls to different functions', gs(edx + lea + chk + chk2, second=BASE + 0xa00), None)
 check('a call out of the code section', gs(edx + lea + chk, target=BASE + 0x100000), None)
+
+
+# ---- eh.unnamed_handlers: exception tables of a statically linked runtime's handlers no one named
+class EhImg(Img):
+    def __init__(self, code):
+        super().__init__(code)
+        self.modules = [self]
+
+    def text_ranges(self):
+        return [(BASE, BASE + 0xc00)]
+
+    def in_text(self, a):
+        return BASE <= a < BASE + 0xc00
+
+    def bytes(self, a, n):
+        return self.mem[a - BASE:a - BASE + n]
+
+    def u32(self, a):
+        if not BASE <= a <= BASE + 0xffc:
+            raise IndexError(a)
+        return struct.unpack_from('<I', self.mem, a - BASE)[0]
+
+
+CXXH, SEHH, FI, ST = BASE + 0x700, BASE + 0x740, BASE + 0xd00, BASE + 0xe00
+ehc = bytearray(0x1000)
+ehc[0x10:0x1a] = b'\xb8' + struct.pack('<I', FI) + b'\xe9' + struct.pack('<i', CXXH - (BASE + 0x1a))
+ehc[0x40:0x52] = b'\x6a\xff\x68' + struct.pack('<I', ST) + b'\x68' + struct.pack('<I', SEHH) + b'\x64\xa1\x00\x00\x00\x00'
+ehc[0xd00:0xd04] = struct.pack('<I', 0x19930520)
+ehc[0xe00:0xe0c] = struct.pack('<III', 0xffffffff, 0, BASE + 0x80)
+check('handlers not named: both reported', eh.unnamed_handlers(EhImg(ehc), set(), set()), ({CXXH: 1}, {SEHH: 1}))
+check('handlers named: nothing', eh.unnamed_handlers(EhImg(ehc), {CXXH}, {SEHH}), ({}, {}))
+ehc[0xd00] = 0x21 ^ 0xff
+ehc[0xe00] = 0
+check('no FuncInfo, no scope table: nothing', eh.unnamed_handlers(EhImg(ehc), set(), set()), ({}, {}))
 print('%d wrong' % fails)
 sys.exit(1 if fails else 0)

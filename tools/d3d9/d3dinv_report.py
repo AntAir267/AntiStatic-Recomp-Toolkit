@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Direct3D inventory's runs (runtime/d3d9/d3d9_inv.c, <PORT>_D3D_INV; a port's script copies each
 window's file to work/inv/<scene>.txt) summed up (AntiStatic tools/d3d9; etm-native's, which grew
-from larush-native's).
+from the L.A. Rush port's).
 
     d3dinv_report.py [inventory dir] [scene ...]     (default work/inv, every scene there: the
                                                       known names first in this order, then the rest)

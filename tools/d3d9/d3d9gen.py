@@ -5,7 +5,7 @@
 --special: more methods the port writes by hand (its own runtime files define them as
   HOSTFN(sp_<Iface>_<Method>, n), d3d9_bridge.h), beside the bridge's own list below; repeatable.
 --device-bodies: also a table of the generated IDirect3DDevice9 methods' bodies by vtable index,
-  d3d_device_bodies[] (larush-native's d3d_direct_call: calls made without the thunk).
+  d3d_device_bodies[] (the L.A. Rush port's d3d_direct_call: calls made without the thunk).
 Without options the output is etm-native's, byte for byte. It writes <output .c> and <output .h>
 (the interface kinds, DK_*).
 
@@ -276,7 +276,7 @@ def main():
             lines.append('const char *const d3d_device_argkinds[] = {%s};' % ', '.join('"%s"' % arg_kinds(m) for m in methods))
             if bodies:
                 # the generated methods' bodies by vtable index, for calls made without the thunk
-                # (larush-native's d3d_direct_call); NULL for the special and unsupported ones
+                # (the L.A. Rush port's d3d_direct_call); NULL for the special and unsupported ones
                 lines.append('uint32_t (*const d3d_device_bodies[])(CPU *) = {%s};' % ', '.join(
                     f + '_body' if f.startswith('m_') and gen_method(iface, i, m) is not None else 'NULL'
                     for i, ((f, n), m) in enumerate(zip(names, methods))))

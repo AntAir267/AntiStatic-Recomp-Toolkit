@@ -20,7 +20,7 @@
 /* the program's file name, and what follows it on its command line */
 #define PORT_EXE "GAME.EXE"
 #define PORT_CMDLINE_ARGS ""
-/* #define PORT_CMDLINE_EXE "Game.exe" */   /* the name the command line shows, if not PORT_EXE (li2-native's runs) */
+/* #define PORT_CMDLINE_EXE "Game.exe" */   /* the name the command line shows, if not PORT_EXE (the LEGO Island 2 port's runs) */
 /* #define PORT_CMDLINE_EXE_W "LARush.exe" */ /* GetCommandLineW's name, if not PORT_CMDLINE_EXE's (L.A. Rush's runs) */
 /* the volume label GetVolumeInformation reports for drive C: (some games check their CD's) */
 #define PORT_VOLUME_LABEL "MYGAME"

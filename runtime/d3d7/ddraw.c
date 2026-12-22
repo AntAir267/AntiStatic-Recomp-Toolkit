@@ -2018,7 +2018,7 @@ GMETHOD(surf_PageUnlock, 2)
    and pixel format (a mipmap chain's levels too). Test Drive 6's texture manager decodes each texture
    level into its own buffer and points a staging chain at it with WIDTH | HEIGHT | PITCH | PIXELFORMAT
    before the Blt into the real texture: refused, its 254 calls in a race load left the levels black
-   [verified by td6-native: a level draws as on its own renderer, 0 calls refused]. The surface's own memory
+   [verified by the Test Drive 6 port: a level draws as on its own renderer, 0 calls refused]. The surface's own memory
    is given back here (free_mem: TD6's check was made so); memory the program supplied is never freed.
    LPSURFACE alone on a plain surface is the path LEGO Island 2 takes, kept exactly as it was. */
 GMETHOD(surf_SetSurfaceDesc, 3)

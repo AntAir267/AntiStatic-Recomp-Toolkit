@@ -1,6 +1,6 @@
 /* Our own Vulkan renderer: the Direct3D 9 the game uses, as host COM objects with
    Direct3D's vtables, so the generated wrappers, d3d9.c, d3d9_msaa.c and the shots call these exactly
-   as they called DXVK's. Brought over from larush-native's renderer (its round 4, 2026-10-28) on
+   as they called DXVK's. Brought over from the L.A. Rush port's renderer (its round 4, 2026-10-28) on
    2026-10-29; its native passes (bloom, AO) left out, Enter the Matrix has none.
    - IDirect3D9: the answers DXVK 3.1.1 gives (its caps, adapter identity, format and multisample
      checks, mode list: ETM_DUMP_CAPS compares them), so the game takes the same paths under both
@@ -2053,7 +2053,7 @@ static void set_dynamic(int groups)
 /* the sampler for slot s with what is bound there (as DXVK: cubes clamp; one-level textures no
    anisotropy, LOD 0-1; the option anisotropic on linear filtering of textures with mipmaps) */
 static int aniso_opt = -2;
-/* (larush-native's shadow_filter: Enter the Matrix's DXVK runs d3d9.shadowFilter = 0, d3d9.c; the
+/* (the L.A. Rush port's shadow_filter: Enter the Matrix's DXVK runs d3d9.shadowFilter = 0, d3d9.c; the
    specialization constant stays 0) */
 static const int shadow_filter_opt = 0;
 
@@ -2140,7 +2140,7 @@ static void consts_rechunk(const VkRing *r)
 
 /* ------------------------------------------------------------------ fixed function
    FIXED FUNCTION. Enter the Matrix draws everything through Direct3D's fixed-function
-   pipeline (no shader on the test route), which larush-native never needed. A draw with no
+   pipeline (no shader on the test route), which the L.A. Rush port never needed. A draw with no
    vertex shader (or pre-transformed vertices) takes the vertex uber-shader runtime/shaders/ff.vert, one
    with no pixel shader the pixel uber-shader ff.frag, both SPIR-V from the build; what they do is
    chosen by specialization constants from the state key built here (ff_key_vs, ff_key_ps: the
@@ -2613,7 +2613,7 @@ static int consts_ps(const VkShader *ps, int unorm8, VkRing *r)
     e[5] = fe != fs ? 1.0f / (fe - fs) : 3.402823e38f;
     e[6] = unorm8 ? (float)(S.rs[D3DRS_ALPHAREF] & 255) : (float)(S.rs[D3DRS_ALPHAREF] & 255) / 255.0f;
     e[7] = unorm8 ? 255.0f : 0.0f;
-    /* (Direct3D's texbem: u += M00 du + M10 dv, v += M01 du + M11 dv; larush-native found DXVK 3.1.1
+    /* (Direct3D's texbem: u += M00 du + M10 dv, v += M01 du + M11 dv; the L.A. Rush port found DXVK 3.1.1
        applying the matrix transposed in programmable shaders and kept Direct3D's) */
     for (int t = 0; t < 4; t++) {
         e[8 + 4 * t] = f_of(S.tss[t][D3DTSS_BUMPENVMAT00]);

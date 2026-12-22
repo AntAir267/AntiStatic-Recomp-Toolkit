@@ -6,7 +6,7 @@
    pairs draw; vertex declarations and FVFs; draws by primitive; locks by kind and flags; clears,
    StretchRects, queries; pipeline keys (what a Vulkan pipeline would have to hold at each draw:
    shaders, vertex layout, fixed states, target formats); and, for fixed-function drawing
-   (Enter the Matrix's; larush-native had none), the fixed-function state at each draw that has no shader: the
+   (Enter the Matrix's; the L.A. Rush port had none), the fixed-function state at each draw that has no shader: the
    vertex side (lighting, the enabled lights' types, material sources, texture coordinate sources
    and transforms, fog) and the texture stages' operations and arguments (FFVS / FFPS keys), the
    lights and materials set, the transforms.

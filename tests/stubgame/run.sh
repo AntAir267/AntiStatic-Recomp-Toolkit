@@ -122,6 +122,20 @@ else
     echo "stub game (test throw, wchar_t*): FAILED (exit $code; $B/run_throw_w.log)"
     fail=1
 fi
+# The test watchdog (sync.c det_watch): a 7 s stall is reported, then that the turn moves again; a normal run says neither
+rm -f $B/user/result.txt
+set +e
+STUB_STALL=7 $B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_stall.log" > $B/run_stall.err 2>&1
+code=$?
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_nostall.log" > $B/run_nostall.err 2>&1
+set -e
+if [ $code = 42 ] && cmp -s $B/user/result.txt tests/stubgame/expected.txt && ! grep -q -a -- '--test: the turn' $B/run_nostall.err &&
+   [ "$(grep -a -- '--test: the turn' $B/run_stall.err | sed 's/after [6-9] s/after N s/' | tr '\n' '|')" = "--test: the turn is stuck; stacks:|--test: the turn moves again after N s|" ]; then
+    echo "stub game (test watchdog): ok, a stall and its end reported"
+else
+    echo "stub game (test watchdog): FAILED (exit $code; $B/run_stall.err, $B/run_nostall.err)"
+    fail=1
+fi
 # The per-function check (runtime/rewrite/fncheck.c) through the A/B script: stub_mix's rewrite
 # against its translation must be the same on every input of fncheck.spec, and the deliberate bug
 # (STUB_MIX_MUTANT=1, an input the game never gives) must show as DIFFER

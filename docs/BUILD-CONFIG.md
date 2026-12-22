@@ -47,8 +47,8 @@ Every key but `NAME` and `MODULES` (or `SHA256`) is optional.
 | `FRAME_COUNTS` | `{insn: 'imm' / 'mem'}` | Counts of frames scaled the same way. |
 | `REWRITES` | `'rewrites.txt'` | A file (beside the config) listing the functions being rewritten as hand-written C, one hex address a line; each gets the hook `hook_dc_<address>` for its `DECOMP` ([REWRITE.md](REWRITE.md)). |
 | `INNER_HOOKS` | `True` or `{addr: 'name'}` | Off unless set. A function in both `HOOKS` and `REWRITES` gets its rewrite's hook (`hook_dc_<address>`) inside `F_<addr>_orig`, so the port's hook runs around the rewrite as it ran around the translation (widescreen, controller menus over a rewritten function). `True`: every such function (without it, the translator stops on the clash); a dict: those, as `hook_<name>` (each must have a `HOOKS` entry). |
-| `CXX_FRAME_HANDLERS` | `[addr, ...]` | `__CxxFrameHandler` copies linked into the program (a static C runtime): C++ exception tables found through them, as through the import. |
-| `SEH_HANDLERS` | `[addr, ...]` | `_except_handler3` copies linked into the program: `__try` scope tables found through them. |
+| `CXX_FRAME_HANDLERS` | `[addr, ...]` | `__CxxFrameHandler` copies linked into the program (a static C runtime): C++ exception tables found through them, as through the import. The translator warns when the program has tables of one not named here, and prints the line to add. |
+| `SEH_HANDLERS` | `[addr, ...]` | `_except_handler3` copies linked into the program: `__try` scope tables found through them. The translator warns when the program has tables of one not named here, and prints the line to add. |
 | `SEH_PROLOGS` | `[addr, ...]` | MSVC 7's `__SEH_prolog` helpers: functions that set their SEH frame up by calling one (`push size; push scopetable; call`). |
 | `TICKS` | `[addr, ...]` | Functions run at the game's fixed tick by the runtime's `framerate_tick_call`. |
 | `DATA` | `{name: addr}` | Addresses the runtime uses, written into `image.h` as `GAME_<NAME>`. |

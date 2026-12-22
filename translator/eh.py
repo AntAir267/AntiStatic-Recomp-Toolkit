@@ -134,6 +134,36 @@ def _seh4_table_ok(img, st):
     return enc == SEH4_TOP and hnd is not None and img.in_text(hnd)
 
 
+def unnamed_handlers(img, cxx_handlers, seh_handlers):
+    """Exception handlers the program's tables go to that scan() wasn't given: a statically linked C
+    runtime's own copies, which no import names. Their tables are skipped, so their handler blocks may be
+    missing and an exception caught there stops the game [verified: LEGO Island Xtreme Stunts, 25 __try
+    and 10 C++ tables found once both were named]. Returns ({address: C++ tables}, {address: __try
+    tables}) for the build config's CXX_FRAME_HANDLERS and SEH_HANDLERS."""
+    cxx, seh = {}, {}
+    for m in img.modules:
+        for lo, hi in m.text_ranges():
+            code = img.bytes(lo, hi - lo)
+            k = code.find(b'\xb8')             # mov eax, FuncInfo; jmp handler
+            while 0 <= k and k + 10 <= len(code):
+                if code[k + 5] == 0xe9:
+                    tgt = (lo + k + 10 + struct.unpack_from('<i', code, k + 6)[0]) & 0xffffffff
+                    if tgt not in cxx_handlers and img.in_text(tgt) and \
+                            _u32(img, struct.unpack_from('<I', code, k + 1)[0]) in FUNCINFO_MAGICS:
+                        cxx[tgt] = cxx.get(tgt, 0) + 1
+                k = code.find(b'\xb8', k + 1)
+            k = code.find(b'\x6a\xff\x68')     # push -1; push scopetable; push handler; mov eax, fs:[0]
+            while 0 <= k and k + 18 <= len(code):
+                if code[k + 7] == 0x68 and code[k + 12:k + 18] == b'\x64\xa1\x00\x00\x00\x00':
+                    st, h = struct.unpack_from('<I', code, k + 3)[0], struct.unpack_from('<I', code, k + 8)[0]
+                    block = _u32(img, st + 8)
+                    if h not in seh_handlers and img.in_text(h) and _u32(img, st) == 0xffffffff and \
+                            block and img.in_text(block):
+                        seh[h] = seh.get(h, 0) + 1
+                k = code.find(b'\x6a\xff\x68', k + 1)
+    return cxx, seh
+
+
 def scan(img, cxx_handlers=None, seh_handlers=None, seh_prologs=()):
     """cxx_handlers / seh_handlers: addresses that mean __CxxFrameHandler / _except_handler3
     (the functions, the import slots holding them and jump thunks to them); seh_prologs: MSVC 7's

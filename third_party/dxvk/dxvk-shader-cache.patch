@@ -1,0 +1,359 @@
+--- a/src/dxvk/dxvk_shader_cache.cpp
++++ b/src/dxvk/dxvk_shader_cache.cpp
+@@ -1,6 +1,14 @@
+ #include <iomanip>
+ #include <version.h>
+ 
++#ifndef _WIN32
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <sys/file.h>
++#include <unistd.h>
++#endif
++
+ #include "dxvk_shader_cache.h"
+ 
+ #include "../util/util_time.h"
+@@ -24,6 +32,8 @@
+ 
+       m_writer.join();
+     }
++
++    unlockCache();
+   }
+ 
+ 
+@@ -54,15 +64,33 @@
+     }
+ 
+     std::unique_lock lock(m_fileMutex);
+-    auto shader = loadCachedShaderLocked(entry->first, entry->second);
++
++    // Another thread may have given up on the cache in the meantime
++    if (m_status.load() != Status::OpenReadWrite)
++      return nullptr;
++
++    Rc<DxvkIrShader> shader;
++
++    try {
++      shader = loadCachedShaderLocked(entry->first, entry->second);
++    } catch (const std::exception& e) {
++      Logger::warn(str::format("Damaged shader cache: ", e.what()));
++    }
+ 
+     if (!shader) {
+       Logger::warn(str::format("Failed to load cached shader ", name));
+ 
+-      if (!openWriteOnlyLocked())
+-        Logger::warn(str::format("Failed to re-initialize shader cache ", name));
++      // Leave an empty cache for the next start. Other threads may be reading
++      // the look-up table, which still lists the old shaders, so it stays as
++      // it is and this process stops using the cache.
++      try {
++        if (!openWriteOnlyLocked())
++          Logger::warn(str::format("Failed to re-initialize shader cache ", name));
++      } catch (const std::exception& e) {
++        Logger::warn(str::format("Failed to re-initialize shader cache: ", e.what()));
++      }
+ 
+-      m_status.store(Status::OpenWriteOnly);
++      m_status.store(Status::CacheDisabled);
+     }
+ 
+     return shader;
+@@ -118,18 +146,100 @@
+       return Status::CacheDisabled;
+     }
+ 
++    if (!lockCacheLocked())
++      return Status::CacheDisabled;
++
+     if (openReadWriteLocked()) {
+-      if (parseLut())
+-        return Status::OpenReadWrite;
++      try {
++        if (parseLut())
++          return Status::OpenReadWrite;
++      } catch (const std::exception& e) {
++        Logger::warn(str::format("Damaged shader cache: ", e.what()));
++      }
++
++      // Forget what was read before the damaged entry
++      m_lut.clear();
+     }
+ 
+-    if (openWriteOnlyLocked())
+-      return Status::OpenWriteOnly;
++    try {
++      if (openWriteOnlyLocked())
++        return Status::OpenWriteOnly;
++    } catch (const std::exception& e) {
++      Logger::warn(str::format("Failed to create shader cache: ", e.what()));
++    }
+ 
++    unlockCache();
+     return Status::CacheDisabled;
+   }
+ 
+ 
++  bool DxvkShaderCache::lockCacheLocked() {
++#ifdef _WIN32
++    // The files themselves are opened for exclusive access
++    return true;
++#else
++    // util::File cannot open files for exclusive access here, and two
++    // processes writing to the same cache damage it. One lock covers both
++    // files. It is taken before either is touched and kept until they are
++    // closed. Without it, for whatever reason, there is no cache.
++    std::string path = m_filePaths.directory + env::PlatformDirSlash + m_filePaths.binFile + ".lock";
++
++    try {
++      if (!env::createDirectory(m_filePaths.directory)) {
++        Logger::warn(str::format("Failed to create directory: ", m_filePaths.directory));
++        return false;
++      }
++    } catch (const std::exception& e) {
++      Logger::warn(str::format("Failed to create directory: ", e.what()));
++      return false;
++    }
++
++    m_lockFd = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
++
++    if (m_lockFd < 0) {
++      Logger::warn(str::format("Failed to open ", path, ": ", std::strerror(errno), ", disabling cache"));
++      return false;
++    }
++
++    int status;
++
++    do {
++      status = ::flock(m_lockFd, LOCK_EX | LOCK_NB);
++    } while (status && errno == EINTR);
++
++    if (status) {
++      int error = errno;
++
++      if (error == EWOULDBLOCK)
++        Logger::info("Shader cache is in use by another process, disabling cache");
++      else
++        Logger::warn(str::format("Failed to lock ", path, ": ", std::strerror(error), ", disabling cache"));
++
++      ::close(m_lockFd);
++      m_lockFd = -1;
++      return false;
++    }
++
++    return true;
++#endif
++  }
++
++
++  void DxvkShaderCache::unlockCache() {
++#ifndef _WIN32
++    if (m_lockFd < 0)
++      return;
++
++    // Closing the files writes out what is still buffered, so the lock goes last
++    m_binFile = util::File();
++    m_lutFile = util::File();
++
++    ::close(m_lockFd);
++    m_lockFd = -1;
++#endif
++  }
++
++
+   bool DxvkShaderCache::openReadWriteLocked() {
+     // Try to open both files in read-only mode for now, re-open
+     // in read-write mode when we actually add new cache entries.
+@@ -215,6 +325,9 @@
+       return false;
+     }
+ 
++    uint64_t binSize = m_binFile.size();
++    uint64_t binEnd = 0u;
++
+     while (offset < size) {
+       LutKey k;
+       LutEntry e;
+@@ -224,6 +337,16 @@
+         return false;
+       }
+ 
++      // Entries are appended one after the other, so they lie inside the file
++      // and never overlap unless two processes have written at the same time
++      if (e.offset < binEnd || e.offset > binSize
++       || uint64_t(e.binarySize) + e.metadataSize > binSize - e.offset) {
++        Logger::warn("Overlapping or missing data in cache look-up table.");
++        return false;
++      }
++
++      binEnd = e.offset + e.binarySize + e.metadataSize;
++
+       m_lut.insert_or_assign(k, e);
+     }
+ 
+@@ -272,6 +395,16 @@
+ 
+ 
+   Rc<DxvkIrShader> DxvkShaderCache::loadCachedShaderLocked(const LutKey& key, const LutEntry& entry) {
++    // The sizes come from a file, so check them before allocating anything
++    uint64_t available = m_binFile.size();
++
++    if (entry.offset > available
++     || entry.binarySize > available - entry.offset
++     || entry.metadataSize > available - entry.offset - entry.binarySize) {
++      Logger::warn("Cached shader lies outside of the cache file");
++      return nullptr;
++    }
++
+     std::vector<uint8_t> ir(entry.binarySize);
+ 
+     size_t offset = entry.offset;
+@@ -295,11 +428,21 @@
+ 
+     DxvkPipelineLayoutBuilder layout;
+ 
+-    if (!readShaderLayout(m_binFile, offset, layout)) {
++    size_t end = entry.offset + entry.binarySize + entry.metadataSize;
++
++    if (!readShaderLayout(m_binFile, offset, end, layout)) {
+       Logger::warn("Failed to read cached shader binding layout");
+       return nullptr;
+     }
+ 
++    // The checksum only covers the binary. Damaged metadata does not add up
++    // to the size that was written.
++    if (offset != end
++     || layout.getStageMask() != VkShaderStageFlags(metadata.stage)) {
++      Logger::warn("Cached shader metadata does not match its size or stage");
++      return nullptr;
++    }
++
+     return new DxvkIrShader(key.name, key.createInfo, std::move(metadata), std::move(layout), std::move(ir));
+   }
+ 
+@@ -365,12 +508,18 @@
+   }
+ 
+ 
+-  bool DxvkShaderCache::readShaderLayout(util::File& stream, size_t& offset, DxvkPipelineLayoutBuilder& layout) {
++  bool DxvkShaderCache::readShaderLayout(util::File& stream, size_t& offset, size_t end, DxvkPipelineLayoutBuilder& layout) {
+     VkShaderStageFlags stageMask = { };
+ 
+     if (!read(stream, offset, stageMask))
+       return false;
+ 
++    // Stages select array elements, so take only what a shader can have
++    constexpr VkShaderStageFlags AllStages = VK_SHADER_STAGE_ALL_GRAPHICS | VK_SHADER_STAGE_COMPUTE_BIT;
++
++    if (!stageMask || (stageMask & ~AllStages) || (stageMask & (stageMask - 1u)))
++      return false;
++
+     layout = DxvkPipelineLayoutBuilder(stageMask);
+ 
+     // Read push data blocks
+@@ -385,13 +534,17 @@
+       if (!read(stream, offset, block))
+         return false;
+ 
++      if (!block.getStageMask() || (block.getStageMask() & ~AllStages))
++        return false;
++
+       layout.addPushData(block);
+     }
+ 
+     // Read shader binding info
+     uint32_t bindingCount = 0u;
+ 
+-    if (!read(stream, offset, bindingCount))
++    if (!read(stream, offset, bindingCount) || offset > end
++     || bindingCount > (end - offset) / sizeof(DxvkShaderDescriptor))
+       return false;
+ 
+     for (uint32_t i = 0u; i < bindingCount; i++) {
+@@ -400,13 +553,17 @@
+       if (!read(stream, offset, binding))
+         return false;
+ 
++      if (!binding.getStageMask() || (binding.getStageMask() & ~AllStages))
++        return false;
++
+       layout.addBindings(1u, &binding);
+     }
+ 
+     // Read sampler heap mappings
+     uint32_t samplerHeapCount = 0u;
+ 
+-    if (!read(stream, offset, samplerHeapCount))
++    if (!read(stream, offset, samplerHeapCount) || offset > end
++     || samplerHeapCount > (end - offset) / sizeof(DxvkShaderBinding))
+       return false;
+ 
+     for (uint32_t i = 0u; i < samplerHeapCount; i++) {
+@@ -421,7 +578,8 @@
+     // Read spec data mappings
+     uint32_t specDataCount = 0u;
+ 
+-    if (!read(stream, offset, specDataCount))
++    if (!read(stream, offset, specDataCount) || offset > end
++     || specDataCount > (end - offset) / sizeof(DxvkShaderBinding))
+       return false;
+ 
+     for (uint32_t i = 0u; i < specDataCount; i++) {
+@@ -457,6 +615,11 @@
+     uint32_t xfbCount = 0u;
+     status = status && read(stream, offset, xfbCount);
+ 
++    // D3D11 allows 512 stream output declarations (4 streams, 128 components
++    // each). A larger count is damage and must not decide an allocation.
++    if (!status || xfbCount > 512u)
++      return false;
++
+     key.createInfo.xfbEntries.resize(xfbCount);
+ 
+     for (uint32_t i = 0u; i < xfbCount; i++)
+@@ -501,6 +664,9 @@
+       if (drain) {
+         std::unique_lock fileLock(m_fileMutex);
+ 
++        if (m_status.load() < Status::OpenWriteOnly)
++          return;
++
+         for (const auto& shader : localQueue) {
+           if (!writeShaderToCache(*shader)) {
+             Logger::err("Failed to write cache file.");
+--- a/src/dxvk/dxvk_shader_cache.h
++++ b/src/dxvk/dxvk_shader_cache.h
+@@ -120,6 +120,10 @@
+     FilePaths                     m_filePaths;
+     dxvk::mutex                   m_fileMutex;
+ 
++#ifndef _WIN32
++    int                           m_lockFd = -1;
++#endif
++
+     util::File                    m_lutFile;
+     util::File                    m_binFile;
+ 
+@@ -141,6 +145,10 @@
+ 
+     Status tryInitializeLocked();
+ 
++    bool lockCacheLocked();
++
++    void unlockCache();
++
+     bool openReadWriteLocked();
+ 
+     bool openWriteOnlyLocked();
+@@ -181,7 +189,7 @@
+ 
+     static bool readShaderMetadata(util::File& stream, size_t& offset, DxvkShaderMetadata& metadata);
+ 
+-    static bool readShaderLayout(util::File& stream, size_t& offset, DxvkPipelineLayoutBuilder& layout);
++    static bool readShaderLayout(util::File& stream, size_t& offset, size_t end, DxvkPipelineLayoutBuilder& layout);
+ 
+     static bool writeBytes(util::File& stream, const char* data, size_t size) {
+       return stream.append(size, data);

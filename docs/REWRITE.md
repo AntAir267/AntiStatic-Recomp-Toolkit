@@ -51,7 +51,7 @@ without the second].
 That is for a game built for the x87. A game built with /arch:SSE does its float maths in SSE under
 its own MXCSR (L.A. Rush sets truncating rounding there), and the translation does the same: its
 rewrites stay SSE, without `-mfpmath=387`, and keep `X87()` on what the original rounds through
-the x87 [verified by larush-native: 21 of 21 offline checks differed at -mfpmath=387, X87() on or
+the x87 [verified by the L.A. Rush port: 21 of 21 offline checks differed at -mfpmath=387, X87() on or
 off; 21 of 21 the same as SSE with X87() on]. A game that mixes both takes the flag per file, as the
 rewritten functions do.
 

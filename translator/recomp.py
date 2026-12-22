@@ -346,11 +346,16 @@ def main():
     # exception handling: handler funclets are functions; places a catch / __except goes on at
     # a statically linked C runtime's handlers aren't imports: the build config names them
     # (CXX_FRAME_HANDLERS, SEH_HANDLERS, SEH_PROLOGS; from penguins-native)
-    eh_entries, eh_places, n_fi, n_st = eh.scan(
-        img, eh.handler_addresses(img, '__CxxFrameHandler') | eh.handler_addresses(img, '__CxxFrameHandler3') |
-        set(getattr(cfg, 'CXX_FRAME_HANDLERS', [])),
-        eh.handler_addresses(img, '_except_handler3') | set(getattr(cfg, 'SEH_HANDLERS', [])),
-        set(getattr(cfg, 'SEH_PROLOGS', [])))
+    cxx_h = (eh.handler_addresses(img, '__CxxFrameHandler') | eh.handler_addresses(img, '__CxxFrameHandler3') |
+             set(getattr(cfg, 'CXX_FRAME_HANDLERS', [])))
+    seh_h = eh.handler_addresses(img, '_except_handler3') | set(getattr(cfg, 'SEH_HANDLERS', []))
+    eh_entries, eh_places, n_fi, n_st = eh.scan(img, cxx_h, seh_h, set(getattr(cfg, 'SEH_PROLOGS', [])))
+    for key, found in zip(('CXX_FRAME_HANDLERS', 'SEH_HANDLERS'), eh.unnamed_handlers(img, cxx_h, seh_h)):
+        if found:
+            print('WARNING: exception tables of a handler the build config does not name, so an exception caught '
+                  'there would stop the game. Add %s = [%s]   # %s' % (
+                      key, ', '.join('0x%x' % a for a in sorted(found)),
+                      ', '.join('%d tables' % found[a] for a in sorted(found))))
     seeds |= eh_entries
     print('exception tables: %d C++ (FuncInfo), %d SEH scope tables; %d handler funclets, %d places '
           'to go on at' % (n_fi, n_st, len(eh_entries), len(set().union(*eh_places.values()))))
@@ -359,7 +364,7 @@ def main():
     disc = Discovery(img, dec, {va: n for va, (d, n) in host.items()}, cfg.NORETURN_IMPORTS,
                      cfg.EXTRA_ENTRIES, cfg.JUMP_TABLES, cfg.NOT_ENTRIES, forced)
     funcs = disc.run(sorted(seeds), cands)
-    # CODE_SECTION_POINTERS (build config, from nitronic-native): code pointers a code section
+    # CODE_SECTION_POINTERS (build config, from the Nitronic Rush port): code pointers a code section
     # holds in its own data. Microsoft's runtime DLLs keep read-only data in .text (vtables, the C
     # runtime's initializer tables), so a function may be named only by a relocated word there
     # (MSVCR90's first initializer, 0x7854ee76). Which relocated words of a code section are data

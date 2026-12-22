@@ -5,7 +5,7 @@
      bool similar = AreFormatsSimilar(srcFormat, dstFormat);
  
 +    // A depth buffer copied or resolved into a texture that samples as depth (INTZ, DF24, DF16)
-+    // of the same Vulkan format: a post pass's view of the scene's depth (larush-native,
++    // of the same Vulkan format: a post pass's view of the scene's depth (the L.A. Rush port,
 +    // runtime/d3d9_ao.c), which D3D9 itself cannot give for a multisampled depth buffer
 +    bool depthToTexture = IsDepthFormat(srcFormat) && IsDepthFormat(dstFormat)
 +      && !dstTextureInfo->IsShadow() && srcImage->info().format == dstImage->info().format;

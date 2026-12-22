@@ -2,9 +2,9 @@
    DirectMusic sounds: the ambiences and building sounds of the zones (36 segments in the zones'
    Sounds folders and music\, MSSnd_Midi.cpp). Every other sound and the music are .ogg/.wav
    through DirectSound. The objects are ours; the notes are played by GothicKit's dmusic engine
-   (third_party/dmusic, li2-native's patched copy: styles, bands, DLS instruments through
+   (third_party/dmusic, the LEGO Island 2 port's patched copy: styles, bands, DLS instruments through
    TinySoundFont), mixed on the mixing thread as one streaming source (sound.h). Forked from
-   li2-native's DirectX 6/7 stand-in, 2026-11-06.
+   the LEGO Island 2 port's DirectX 6/7 stand-in, 2026-11-06.
 
    What the game does: work/dmusic-inventory.md (every call, with addresses). In short:
    - MSMusic (0x42f2d0): Performance8 by COM, InitAudio (its own DirectSound8 handed in),
@@ -193,7 +193,7 @@ static Folder *folder_of(const char *dir)
     DmLoader_create(&fo->loader, DmLoader_DOWNLOAD);
     DmLoader_addResolver(fo->loader, resolve, fo);
     /* the folder's DLS collections first: DirectMusic's loader finds instruments a band names
-       only by GUID by scanning (li2-native) */
+       only by GUID by scanning (the LEGO Island 2 port) */
     DIR *d = opendir(dir);
     struct dirent *e;
     while (d && (e = readdir(d))) {
@@ -337,7 +337,7 @@ static void music_source(float *out, int frames, int rate, void *ctx)
         }
         /* gain: master x path volume (hundredths of a dB) x distance (3D paths: inverse distance
            from min distance, as DirectSound's default rolloff), pan from x */
-        float g = master_gain * 0.5f, l = 1, r = 1;  /* (0.5: TinySoundFont plays DLS ~6 dB hot, li2-native) */
+        float g = master_gain * 0.5f, l = 1, r = 1;  /* (0.5: TinySoundFont plays DLS ~6 dB hot, the LEGO Island 2 port) */
         Host *p = v->path;
         if (p) {
             g *= p->vol_mb <= -9600 ? 0.0f : powf(10.0f, (float)p->vol_mb / 2000.0f);

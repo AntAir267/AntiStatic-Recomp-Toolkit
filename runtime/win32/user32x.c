@@ -609,7 +609,7 @@ API(COMCTL32, 17, 0) { return 0; }
 
 API(COMCTL32, InitCommonControlsEx, 1) { return 1; }
 
-/* (from td6-native) */
+/* (from the Test Drive 6 port) */
 /* The "Properties for Test Drive 6" dialog: the game is started with its own NoProps switch
    (GetCommandLineA), so it is never asked for; should it be, it closes as with OK */
 API(COMCTL32, PropertySheetA, 1)

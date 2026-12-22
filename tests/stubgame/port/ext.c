@@ -3,4 +3,12 @@
    generated fallback (missing_<name>) on every linker: ELF and Windows (COFF), in any link order. */
 #include "runtime.h"
 #include "funcs.h"
-API(STUBEXT, StubExtValue, 0) { (void)c; return 7; }
+#include <unistd.h>
+/* STUB_STALL=N: N real seconds without a step of the test's turn (run.sh: the watchdog's two lines) */
+API(STUBEXT, StubExtValue, 0)
+{
+    (void)c;
+    const char *e = port_getenv("STALL");
+    for (unsigned n = e ? (unsigned)atoi(e) : 0; n; ) n = sleep(n);     /* (the watchdog's signal cuts a sleep short) */
+    return 7;
+}

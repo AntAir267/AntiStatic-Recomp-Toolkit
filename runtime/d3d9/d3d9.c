@@ -966,7 +966,7 @@ HOSTFN(sp_IDirect3DDevice9_GetNPatchMode, 1)
 }
 
 /* ------------------------------------------------------------------ shader substitution */
-/* Option shaders = original (the default) | improved (larush-native's mechanism). With improved, a shader whose bytecode's FNV-1a 64 hash names a
+/* Option shaders = original (the default) | improved (the L.A. Rush port's mechanism). With improved, a shader whose bytecode's FNV-1a 64 hash names a
    replacement in data/shaders/ (<hash>.vsh / .psh, shader assembly; tools/d3dasm.py assembles them
    at build time into gen/shaders_gen.c: tools/d3d9/d3dasm.py ctable) is created from ours instead; the program gets the object
    as before (its shader table holds whatever CreateVertexShader returns), so nothing above the
@@ -1056,7 +1056,7 @@ HOSTFN(sp_IDirect3DDevice9_CreatePixelShader, 3)
 }
 
 /* ------------------------------------------------------------------ pass-throughs
-   (larush-native changed these for LA Rush: UI squeezing, fog distances, lighting constants;
+   (the L.A. Rush port changed these for LA Rush: UI squeezing, fog distances, lighting constants;
    here a port changes them through its hooks) */
 
 HOSTFN(sp_IDirect3DDevice9_SetStreamSource, 5)

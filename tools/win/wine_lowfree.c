@@ -1,4 +1,4 @@
-/* (development tool from td6-native, for testing the Windows build under Wine only)
+/* (development tool from the Test Drive 6 port, for testing the Windows build under Wine only)
    LD_PRELOAD into Wine: Wine's preloader reserves low memory (0x110000 up to 0x68000000) and
    ntdll places the process's own allocations there bottom-up, across the range TD6's program
    needs (0x400000-0x70000000, runtime/win/platform.c reserves it first thing); real Windows

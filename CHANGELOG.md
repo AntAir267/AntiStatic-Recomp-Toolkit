@@ -3,6 +3,30 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.68 (2026-12-21)
+
+- **DXVK patch `shader-cache`: every port that ships DXVK for Linux should rebuild its DXVK with it**
+  (third_party/dxvk/dxvk-shader-cache.patch, `tools/d3d9/build_dxvk.sh --patches "... shader-cache"`). Two
+  running copies of a game write into one shader cache there (DXVK 3.1.1's Linux file code ignores the
+  exclusive access it asks for, as 3.2.1's does), and the damaged cache can then stop every start with
+  `std::bad_alloc` until it is deleted (Nitronic Rush). An installed game and a test build with the same
+  program name share a cache too. With the patch the second copy runs without the cache, as on Windows, and a
+  damaged cache is thrown away and made again, on Windows too. Checked on Nitronic Rush, on AMD and NVIDIA:
+  a damaged cache, two copies at once, the lock held by another program, and healthy second starts. Anyone
+  hit by it before that can delete `~/.cache/dxvk/<name>.dxvk.bin` and `.lut`.
+- **The translator warns about exception handlers the build config doesn't name** (translator/eh.py
+  `unnamed_handlers`; found by the LEGO Island Xtreme Stunts port): a program with Visual C++'s runtime linked in
+  has its own `__CxxFrameHandler` and `_except_handler3`, whose tables were skipped in silence, so an
+  exception caught there could stop the game. The warning prints the line to add (`CXX_FRAME_HANDLERS`,
+  `SEH_HANDLERS`). Hard Truck 2, Enter the Matrix, Nitronic Rush, 1NSANE, Test Drive 6 and Off-Road lack one
+  or both.
+- **`--test` says when a stuck turn moves again** (runtime/win32/sync.c): "--test: the turn moves again after N s"
+  after "--test: the turn is stuck", so a slow load no longer looks like a freeze in a log.
+- Comments and docs name the ports by their games, not by private project folders. No code changes from this.
+
+Moving to v0.2.68: no regenerate, unless the translator's warning gives you a line to add. No baselines to
+re-record. A port with DXVK rebuilds it with `shader-cache`.
+
 ## v0.2.67 (2026-12-21)
 
 - **C++ catches in /GS functions resume** (translator/eh.py, found and fixed by the Stranglehold port): in a
@@ -417,7 +441,7 @@ the graphics card. **Ports record their baselines again once at this move** (doc
 - **Miles, under `PORT_MILES_COPY_SAMPLES`: streams as LEGO Island 2's runs had them** (its town
   route, frame 6275). AIL_open_stream sets the stream's gain when it makes the voice, and the
   once-a-frame `mss_frame` looks at each playing stream's status and calls the stream's
-  AIL_register_stream_callback callback when it has ended (li2-native's mss_frame). Each look reads
+  AIL_register_stream_callback callback when it has ended (the LEGO Island 2 port's mss_frame). Each look reads
   the `--test` clock. Without the setting nothing changes (streams still never call back).
 - No regenerate.
 
@@ -982,7 +1006,7 @@ From LEGO Island 2's move (its own sound and input code replaced by the toolkit'
 - `PORT_MILES_OWN_STRINGS`: Miles keeps its own copy of the redist folder name and its error text
   out of program memory until AIL_last_error; `PORT_MILES_COPY_SAMPLES`: a sample's voice is made
   when its file is set, from a decoded copy in program memory, and a start rewinds it. Both are
-  li2-native's heap behaviour (its recorded runs); the sound is the same either way.
+  the LEGO Island 2 port's heap behaviour (its recorded runs); the sound is the same either way.
   [verified: LEGO Island 2's branch on these: menu 30/30 hashes identical, town identical through
   frame 6180 (was frame 60 in memory, 2160 in drawing)]
 - `IMPORT_ALIASES` keys in any case; a key naming a module or import the build doesn't have stops
@@ -1077,9 +1101,9 @@ classes made at start-up shift heap addresses; the --test scheduler yields at ev
 ## v0.2.10 (2026-11-13)
 
 - `PORT_CMDLINE_EXE`: the program's name as GetCommandLine shows it, when a port's recorded runs
-  had another than PORT_EXE (li2-native's runtime said "Game.exe" for "LEGO Island 2.exe").
+  had another than PORT_EXE (the LEGO Island 2 port's runtime said "Game.exe" for "LEGO Island 2.exe").
   [verified: LEGO Island 2 on v0.2.10's whole core and renderer, the harness's own kernel32.c edit
-  gone: menu 30 + town 160 hashes identical to li2-native's baselines]
+  gone: menu 30 + town 160 hashes identical to the LEGO Island 2 port's baselines]
 
 ## v0.2.9 (2026-11-13)
 

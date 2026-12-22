@@ -1181,7 +1181,7 @@ void vk_far_draw(const D3DState *st, const TnlConst *k, uint32_t first, uint32_t
     /* decided here, on the game thread: vk_tnl_ok reads the game thread's state (the draw count, the
        widescreen HUD and menu depths, the shadow pass), and on the render thread, with the game a
        frame ahead, it read the next frame's and left the whole far terrain out of that frame
-       (1NSANE's map copies flickering at 165 Hz [verified by 1nsane-native: 3-5 frames in 114
+       (1NSANE's map copies flickering at 165 Hz [verified by the 1NSANE port: 3-5 frames in 114
        before, 0 after, 2026-11-14]) */
     if (!vk_tnl_ok(st, 16))
         return;

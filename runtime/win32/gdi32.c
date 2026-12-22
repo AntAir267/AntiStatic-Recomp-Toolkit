@@ -527,14 +527,14 @@ API(GDI32, GetCurrentObject, 2)
     return 0;
 }
 
-/* (from td6-native) */
+/* (from the Test Drive 6 port) */
 API(GDI32, GetSystemPaletteEntries, 4)
 {
     if (ARG(3)) memset(gptr(ARG(3)), 0, 4 * ARG(2));
     return ARG(2);
 }
 
-/* (from td6-native) */
+/* (from the Test Drive 6 port) */
 API(GDI32, GetTextExtentPointA, 4) { return w_GDI32_GetTextExtentPoint32A_body(c); }   /* the same, in Windows too */
 
 /* (from offroad-native) */

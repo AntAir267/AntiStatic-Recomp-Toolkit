@@ -1,5 +1,5 @@
 /* ANTI-ALIASING (option antialiasing = off | 2x | 4x | 8x; its default is the port's
-   PORT_D3D9_ANTIALIASING, "off" unless set; from larush-native by way of etm-native). For a game
+   PORT_D3D9_ANTIALIASING, "off" unless set; from the L.A. Rush port by way of etm-native). For a game
    that draws its 3D scene into a texture of its own (then post effects and the HUD into the same
    texture, then one copy to the screen), with the device's own depth buffer. Direct3D 9 textures cannot be
    multisampled, so every render target the game draws to with that depth buffer is drawn instead

@@ -79,7 +79,7 @@ const char *port_getenv(const char *name)
 
 const char *port_exe_path(void) { return *PORT_START_DIR ? PORT_START_DIR "\\" PORT_EXE : PORT_EXE; }
 /* the program's name as its command line shows it: the exe's path, or PORT_CMDLINE_EXE when the
-   port's recorded runs had another (li2-native's runtime said "Game.exe" for "LEGO Island 2.exe") */
+   port's recorded runs had another (the LEGO Island 2 port's runtime said "Game.exe" for "LEGO Island 2.exe") */
 const char *port_cmdline_exe(void)
 {
 #if defined(PORT_CMDLINE_EXE)

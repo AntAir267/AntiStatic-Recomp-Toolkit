@@ -1264,7 +1264,7 @@ static void instr(Sh *s, const Ins *i)
         Val t = S(0);
         Val mat = extra(s, 2 + sl);
         Val tx = extract(s, t, 0), ty = extract(s, t, 1);
-        /* (DXVK 3.1.1 with larush-native's texbem patch, sm3_converter.cpp applyBumpMapping: the coordinate plus
+        /* (DXVK 3.1.1 with the L.A. Rush port's texbem patch, sm3_converter.cpp applyBumpMapping: the coordinate plus
            M00 du, plus M10 dv, each add fused with its legacy multiply by dxbc-spirv's ArithmeticPass fuseMad) */
         Val u = mad(s, extract(s, mat, 2), ty, mad(s, extract(s, mat, 0), tx, extract(s, coord, 0), 0), 0);
         Val v = mad(s, extract(s, mat, 3), ty, mad(s, extract(s, mat, 1), tx, extract(s, coord, 1), 0), 0);

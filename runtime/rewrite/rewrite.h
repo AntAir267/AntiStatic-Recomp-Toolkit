@@ -1,6 +1,6 @@
 /* REWRITES: a game's functions rewritten as readable, hand-written C, one at a time, each
    replacing the translated function it was written from (docs/REWRITE.md). From the ports'
-   rewrite code, first written in etm-native and larush-native.
+   rewrite code, first written in etm-native and the L.A. Rush port.
 
    The build config's REWRITES file lists the functions being rewritten; the translator gives
    each a hook, hook_dc_<address> (gen/funcs.h, lower-case hex without leading zeros), run at the

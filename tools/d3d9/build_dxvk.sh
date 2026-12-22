@@ -15,7 +15,7 @@
 #              and <prefix>/lib/<multiarch>/libdxvk_d3d9.so.0 (beside the port's program, in lib/)
 #   --build    the meson build folder (default: <src>-build)
 #   --patches  the patch set, by short name: soft-shadows depth-texture live-options texbem
-#              windowed-gamma (default: none). Applied in that order whatever order is given.
+#              windowed-gamma shader-cache (default: none). Applied in that order whatever order is given.
 #   --d3d8     also DXVK's Direct3D 8 front end (libdxvk_d3d8)
 #   --jobs     ninja's parallel jobs (default: ninja's own, every core)
 #   --check    only apply the patches (or say they are applied) and stop
@@ -24,7 +24,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 pdir=$here/../../third_party/dxvk
-order="soft-shadows depth-texture live-options texbem windowed-gamma"
+order="soft-shadows depth-texture live-options texbem windowed-gamma shader-cache"
 src= sdl3= prefix= build= want= d3d8=false check=0 jobs=
 while [ $# -gt 0 ]; do
     case "$1" in

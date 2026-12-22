@@ -1,7 +1,7 @@
 /* Miles Sound System 6 stand-in (mss32.dll): the AIL functions the ports' games import (Off-Road
    64 of Miles 6.0m, Enter the Matrix 55 of Miles 6.5, LEGO Island 2 73 of Miles 6 with MIDI),
    played through the runtime's mixer (dsound.c's runtime voices, sound.h). From offroad-native's
-   copy (itself from etm-native's, from li2-native's), with li2's MIDI, DLS and sequence calls
+   copy (itself from etm-native's, from the LEGO Island 2 port's), with li2's MIDI, DLS and sequence calls
    (midi.c). Miles 6.0 takes volumes and pans as integers 0..127 (pan 64 centre), 6.5 as floats
    0..1 (pan 0.5 centre); each version's calls have their own names here, so one file serves both.
 
@@ -229,7 +229,7 @@ static void make_voice(Obj *o)
             o->voice = voice_new(o->decoded, o->dec_frames, ch, (int)o->rate);
     } else {
 #if defined(PORT_MILES_COPY_SAMPLES)
-        /* (li2-native's: the samples decoded into a copy the voice keeps in program memory) */
+        /* (the LEGO Island 2 port's: the samples decoded into a copy the voice keeps in program memory) */
         int bits = o->type & DIG_F_16BITS ? 16 : 8;
         uint32_t frames = o->len / (uint32_t)(ch * (bits / 8));
         o->decoded = malloc((size_t)frames * ch * 2 + 16);
@@ -244,7 +244,7 @@ static void make_voice(Obj *o)
 #endif
     }
 #if defined(PORT_MILES_COPY_SAMPLES)
-    if (o->voice >= 0)                  /* (li2-native's set_pcm: the gain; voice_new set the rate) */
+    if (o->voice >= 0)                  /* (the LEGO Island 2 port's set_pcm: the gain; voice_new set the rate) */
         apply_gain(o);
 #else
     if (o->voice >= 0 && o->rate)
@@ -433,7 +433,7 @@ static uint32_t total_frames(const Obj *o)
 }
 
 /* the game thread, once a frame: 3D gains follow the listener. Under PORT_MILES_COPY_SAMPLES (LEGO
-   Island 2's recorded runs, as li2-native's mss_frame) each playing stream's status is also looked
+   Island 2's recorded runs, as the LEGO Island 2 port's mss_frame) each playing stream's status is also looked
    at, and a stream that has ended calls its AIL_register_stream_callback callback (stdcall, the
    stream's handle); each look reads the --test clock. */
 void mss_frame(void)
@@ -491,7 +491,7 @@ AIL(shutdown, 0)
 AIL(set_redist_directory, 4)
 {
 #if defined(PORT_MILES_OWN_STRINGS)
-    uint32_t old = redist_dir;              /* (li2-native's: its own copy; the old one's address back) */
+    uint32_t old = redist_dir;              /* (the LEGO Island 2 port's: its own copy; the old one's address back) */
     if (ARG(0)) {
         if (redist_dir) gfree(redist_dir);
         redist_dir = gstrdup(gstr(ARG(0)));
@@ -954,7 +954,7 @@ static int set_file(Obj *o, uint32_t img)
 {
     uint32_t fmt = 0, ch = 0, rate = 0, bits = 0, align = 0, data = 0, len = 0, samples = 0;
 #if defined(PORT_MILES_COPY_SAMPLES)
-    /* the old voice is freed as the new one is made, not paused and rewound first (li2-native's
+    /* the old voice is freed as the new one is made, not paused and rewound first (the LEGO Island 2 port's
        set_pcm: each of those reads the --test clock, and LEGO Island 2's town route counts them) */
     o->status = SMP_DONE;
     o->ended = 0;
@@ -988,7 +988,7 @@ static int set_file(Obj *o, uint32_t img)
         return 0;
     }
 #if defined(PORT_MILES_COPY_SAMPLES)
-    make_voice(o);                      /* (the voice and its copy now, as li2-native's set_pcm) */
+    make_voice(o);                      /* (the voice and its copy now, as the LEGO Island 2 port's set_pcm) */
     o->status = SMP_DONE;
 #endif
     return 1;
@@ -1372,7 +1372,7 @@ AIL(open_stream, 12)
     o->voice = voice_new(pcm, frames, ch, rate);
 #if defined(PORT_MILES_COPY_SAMPLES)
     if (o->voice >= 0)
-        apply_gain(o);                  /* (li2-native's set_pcm: the gain when the stream is made) */
+        apply_gain(o);                  /* (the LEGO Island 2 port's set_pcm: the gain when the stream is made) */
 #endif
     LOGS("AIL_open_stream(%s): %u frames, %d ch, %d Hz", win, frames, ch, rate);
     return h;
@@ -1414,7 +1414,7 @@ AIL(set_stream_volume, 8)
     return 0;
 }
 
-/* ------------------------------------------------------------------ from li2-native's copy */
+/* ------------------------------------------------------------------ from the LEGO Island 2 port's copy */
 AIL(lock, 0) { return 0; }
 AIL(unlock, 0) { return 0; }
 AIL(midiOutOpen, 12)

@@ -15,7 +15,7 @@
    its draws' data itself, with draw_hash_bytes). Weak references of unknown size, NULL without
    them: weak one-entry definitions here let GCC fold the lookup to entry 0 even when a port's
    real tables won the link (every call hashed as method 0, no arguments; with
-   -fno-aggressive-loop-optimizations an endless loop) [verified by larush-native, 2026-11-18] */
+   -fno-aggressive-loop-optimizations an endless loop) [verified by the L.A. Rush port, 2026-11-18] */
 extern const char *const d3d_device_methods[] __attribute__((weak));
 extern const char *const d3d_device_argkinds[] __attribute__((weak));
 int draw_hashing;

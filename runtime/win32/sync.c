@@ -150,7 +150,9 @@ static int det_runnable(int i, int yielding)
 }
 
 static void *det_watch(void *arg);
+static void det_unstuck(void);
 static volatile unsigned long det_turns;
+static int det_stuck;                   /* the watchdog said the turn is stuck; the next step says it moves again */
 
 /* the turn goes to the next thread after `from` that can run (itself last) */
 static void det_schedule(int from, int yielding)
@@ -162,6 +164,7 @@ static void det_schedule(int from, int yielding)
         pthread_create(&w, NULL, det_watch, NULL);
     }
     det_turns++;
+    if (__builtin_expect(__atomic_load_n(&det_stuck, __ATOMIC_RELAXED), 0)) det_unstuck();
     tok = -1;
     for (int k = 1; k <= nparts; k++) {
         int i = (from + k) % nparts;
@@ -173,7 +176,8 @@ static void det_schedule(int from, int yielding)
 }
 
 /* a watchdog for test runs: the turn stuck for 5 s prints every thread's stack (Linux: by a signal
-   to each thread; on Windows it says so only) */
+   to each thread; on Windows it says so only). If the turn moves again a line says so, with how long
+   it stood: a slow load, not a freeze. The farm's run-check reads both lines: keep their text. */
 #include <dirent.h>
 #include <execinfo.h>
 #include <signal.h>
@@ -195,18 +199,37 @@ static void det_stack(int sig)
 }
 #endif
 volatile int det_watch_quiet;           /* (set while a capture is written: capture.c) */
+static void det_say(const char *line) { if (write(2, line, strlen(line)) < 0) {} }
+static struct timespec det_since;       /* when the turn stopped (written before det_stuck is set, read after it is taken) */
+/* (said by the step itself, not at the watchdog's next look: a game may end right after a slow load) */
+static void det_unstuck(void)
+{
+    struct timespec now;
+    char line[80];
+    if (!__atomic_exchange_n(&det_stuck, 0, __ATOMIC_SEQ_CST)) return;     /* (the other thread said it) */
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    snprintf(line, sizeof line, "--test: the turn moves again after %ld s\n", (long)(now.tv_sec - det_since.tv_sec));
+    det_say(line);
+}
 static void *det_watch(void *arg)
 {
     unsigned long last = 0;
     int same = 0;
+    struct timespec moved;                  /* when the turn was last seen to move */
+    clock_gettime(CLOCK_MONOTONIC, &moved);
     for (;;) {
         sleep(1);
-        if (det_turns != last || det_watch_quiet) { last = det_turns; same = 0; continue; }
+        if (det_turns != last || det_watch_quiet) {
+            last = det_turns;
+            same = 0;
+            clock_gettime(CLOCK_MONOTONIC, &moved);
+            continue;
+        }
         if (++same != 5) continue;
 #ifdef _WIN32
-        if (write(2, "--test: the turn is stuck\n", 26) < 0) {}
+        det_say("--test: the turn is stuck\n");
 #else
-        if (write(2, "--test: the turn is stuck; stacks:\n", 36) < 0) {}
+        det_say("--test: the turn is stuck; stacks:\n");
         signal(SIGUSR2, det_stack);
         DIR *d = opendir("/proc/self/task");
         struct dirent *e;
@@ -217,6 +240,9 @@ static void *det_watch(void *arg)
             }
         if (d) closedir(d);
 #endif
+        if (!__atomic_load_n(&det_stuck, __ATOMIC_SEQ_CST)) det_since = moved;
+        __atomic_store_n(&det_stuck, 1, __ATOMIC_SEQ_CST);
+        if (det_turns != last) det_unstuck();   /* (it moved while the stacks were printed) */
     }
     (void)arg;
     return NULL;

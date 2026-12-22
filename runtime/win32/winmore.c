@@ -200,7 +200,7 @@ API_WEAK(SHELL32, SHGetSpecialFolderPathA, 4)
     return 1;
 }
 
-/* From nitronic-native's port_nitronic.c (2026-11-13; Nitronic Rush and its Visual C++ 2008
+/* From the Nitronic Rush port's port_nitronic.c (2026-11-13; Nitronic Rush and its Visual C++ 2008
    runtime): the wide event, the alertable waits (no queued routines are run: the program queues
    none [guess]), the Windows folder, GetWindowInfo from the core's own calls, and a window that
    takes dropped files (nothing is ever dropped). Weak: a port's own copy wins. */

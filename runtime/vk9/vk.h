@@ -4,7 +4,7 @@
    generated wrappers call, as they called DXVK's). vk_core.c:
    Vulkan itself (instance, device, memory, frames, uploads, pipelines, samplers, the bindless set,
    the swapchain); vk_d3d9.c: the Direct3D objects and the device's state, draws and passes, with
-   Direct3D's fixed function (runtime/shaders/ff.vert, ff.frag). From larush-native (2026-10-29). */
+   Direct3D's fixed function (runtime/shaders/ff.vert, ff.frag). From the L.A. Rush port (2026-10-29). */
 #pragma once
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -61,7 +61,7 @@ enum {
     X(CmdSetColorBlendEnableEXT) X(CmdSetColorBlendEquationEXT) X(CmdSetColorWriteMaskEXT)
 /* hidden: the program links with -rdynamic, and an exported variable named like a Vulkan function
    interposes on libvulkan's own (libvulkan 1.4.350 on the Steam Deck bound to these and jumped into
-   data; found by the Deck chat on L.A. Rush, the same here: segfault at start) */
+   data; found on a Deck with L.A. Rush, the same here: segfault at start) */
 #define VK_DECL_FN(n) extern __attribute__((visibility("hidden"))) PFN_vk##n vk##n;
 VK_GLOBAL_FNS(VK_DECL_FN)
 VK_INSTANCE_FNS(VK_DECL_FN)

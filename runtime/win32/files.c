@@ -255,7 +255,7 @@ int path_to_host(const char *win, char *out, size_t n, int for_write)
         /* the result: whether the file was there before, as the program sees it (the user folder,
            a mod, the game folder), for CreateFile's ERROR_ALREADY_EXISTS and the others' checks.
            It was 1 for every write, so a new file looked old: LA Rush's save never wrote its new
-           file's header and LOAD PROFILE deleted it (larush-native 7a87933, 2026-11-06). */
+           file's header and LOAD PROFILE deleted it (the L.A. Rush port 7a87933, 2026-11-06). */
         char seen[2048];
         int existed = in_user || in_game || mod_file(rel, seen, sizeof seen) || xbox_data_file(rel, seen, sizeof seen);
         if (!in_user && in_game && for_write == 2)
@@ -331,7 +331,7 @@ static uint32_t create_file(const char *name, uint32_t access, uint32_t disp, co
     if (!makes && disp == 4 && !exists)
         path_to_host(name, host, sizeof host, 1);
     /* Windows' answers by whether the file was there before (CreateFile's documentation; from
-       larush-native): CREATE_NEW fails with ERROR_FILE_EXISTS if it was; OPEN_EXISTING and
+       the L.A. Rush port): CREATE_NEW fails with ERROR_FILE_EXISTS if it was; OPEN_EXISTING and
        TRUNCATE_EXISTING fail with ERROR_FILE_NOT_FOUND if it wasn't; CREATE_ALWAYS and OPEN_ALWAYS
        say ERROR_ALREADY_EXISTS if it was, 0 if it is new */
     if (disp == 1 && exists) {
