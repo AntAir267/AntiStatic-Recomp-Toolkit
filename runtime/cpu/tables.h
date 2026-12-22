@@ -40,6 +40,9 @@ typedef struct {
 } ModuleEntry;
 extern const ModuleEntry module_table[];
 extern const int module_count;
+/* which translated modules each one imports from: pairs of module_table indexes (module, the module
+   it imports from), ended by -1 (translations before v0.2.66 have none: the runtime's weak empty one) */
+extern const short module_deps[];
 
 /* instructions a reference run (Unicorn) answers on the host as the translated code does */
 extern const uint32_t x87_special_addr[];

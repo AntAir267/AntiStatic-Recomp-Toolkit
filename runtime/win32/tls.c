@@ -41,7 +41,7 @@ void tls_setup(void)
         uint32_t d = tls_dir(m);
         if (!d)
             continue;
-        if (m->is_dll && !m->at_start) {
+        if (m->is_dll && !module_at_startup(m)) {
             LOG(LOG_ALWAYS, "%s has static TLS but is loaded later: none given (as Windows XP)", m->name);
             continue;
         }

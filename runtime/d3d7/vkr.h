@@ -13,7 +13,7 @@ typedef struct {
     float fog_end, fog_start;
     int smoke_parts;
     const VkPuff *puff;
-    int ws_race_depth, ws_hud_depth, ws_menu_depth;
+    int ws_race_depth, ws_hud_depth, ws_menu_depth, ws_projected_view_depth;
     float ws_world_aspect;    /* (as the frame was drawn: read live, Hard Truck 2's widescreen flickered) */
     float squeeze;
     uint16_t gamma[3][256];

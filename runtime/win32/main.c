@@ -1025,20 +1025,57 @@ void runtime_setup(void)
    DLLs the program starts with (build config load='start', in the build's order: the C runtimes
    first) before its entry point, and for the others when the program loads them (LoadLibrary);
    THREAD_ATTACH / THREAD_DETACH to every started DLL as threads come and go. */
-static unsigned char module_attached[64];
+static unsigned char module_attached[MODULE_COUNT];
+static short attach_order[MODULE_COUNT];   /* the DLLs in the order they started (thread notices go so) */
+static int nattached;
 
 int module_started(const ModuleEntry *m)
 {
     int i = (int)(m - module_table);
-    return !m->is_dll || m->at_start || (i >= 0 && i < 64 && module_attached[i]);
+    return !m->is_dll || m->at_start || (i >= 0 && i < module_count && module_attached[i]);
+}
+
+/* the modules that start with the program: it, the ones the build marks 'start', and every translated
+   module these import, all the way down (tls.c gives these static TLS; the rest are loaded later) */
+int module_at_startup(const ModuleEntry *m)
+{
+    static unsigned char set[MODULE_COUNT];
+    static int done;
+    if (!done) {
+        done = 1;
+        for (int i = 0; i < module_count; i++)
+            set[i] = i == 0 || module_table[i].at_start;
+        for (int changed = 1; changed;) {
+            changed = 0;
+            for (int k = 0; module_deps[k] >= 0 && module_deps[k + 1] >= 0; k += 2) {
+                int a = module_deps[k], b = module_deps[k + 1];
+                if (a < module_count && b < module_count && set[a] && !set[b])
+                    set[b] = 1, changed = 1;
+            }
+        }
+    }
+    int i = (int)(m - module_table);
+    return i >= 0 && i < module_count && set[i];
+}
+
+/* the translated DLLs module i imports from, each started before it, as Windows starts a DLL's
+   imports before its DllMain (Bloodlines' launcher.dll, loaded by name: without this its msvcrt.dll
+   never started and tier0.dll crashed on a null allocation [verified: the Vampire port's runs]) */
+static void attach_deps(int i, CPU *c)
+{
+    for (int k = 0; module_deps[k] >= 0 && module_deps[k + 1] >= 0; k += 2)
+        if (module_deps[k] == i && module_deps[k + 1] < module_count)
+            module_attach(&module_table[module_deps[k + 1]], c);
 }
 
 void module_attach(const ModuleEntry *m, CPU *c)
 {
     int i = (int)(m - module_table);
-    if (i <= 0 || i >= 64 || module_attached[i] || !m->is_dll)
+    if (i <= 0 || i >= module_count || module_attached[i] || !m->is_dll)
         return;
-    module_attached[i] = 1;
+    module_attached[i] = 1;             /* (first: imports that go round in a circle stop here) */
+    attach_deps(i, c);
+    attach_order[nattached++] = (short)i;
     tls_callbacks(c, m, 1);             /* its TLS callbacks first, as Windows */
     if (!m->entry)
         return;
@@ -1053,19 +1090,21 @@ void dlls_attach(CPU *c)
     for (int i = 1; i < module_count; i++)
         if (module_table[i].at_start)
             module_attach(&module_table[i], c);
+    attach_deps(0, c);                  /* (the program's imports the build didn't mark 'start') */
     tls_callbacks(c, &module_table[0], 1);   /* the program's TLS callbacks, before its entry point */
 }
 
-/* a thread's start (reason 2): each started DLL's TLS callbacks and DllMain, then the program's
-   TLS callbacks (XP's LdrpInitializeThread) */
+/* a thread's start (reason 2) or end (3): each started DLL's TLS callbacks and DllMain in the order
+   they started (an end in reverse, as Wine's LdrShutdownThread), then the program's TLS callbacks
+   (XP's LdrpInitializeThread) */
 void dlls_thread_notify(CPU *c, int reason)
 {
-    for (int i = 1; i < module_count && i < 64; i++)
-        if (module_attached[i]) {
-            tls_callbacks(c, &module_table[i], (uint32_t)reason);
-            if (module_table[i].entry)
-                guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
-        }
+    for (int n = 0; n < nattached; n++) {
+        int i = attach_order[reason == 3 ? nattached - 1 - n : n];
+        tls_callbacks(c, &module_table[i], (uint32_t)reason);
+        if (module_table[i].entry)
+            guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
+    }
     tls_callbacks(c, &module_table[0], (uint32_t)reason);
 }
 

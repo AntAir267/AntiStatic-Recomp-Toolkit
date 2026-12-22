@@ -149,9 +149,30 @@ API_WEAK(WSOCK32, 4, 3) WSA_FAIL                                  /* connect */
 API_WEAK(WSOCK32, 19, 4) WSA_FAIL                                 /* send */
 API_WEAK(WSOCK32, 9, 1) { uint32_t v = ARG(0) & 0xffff; return ((v & 0xff) << 8) | (v >> 8); }   /* htons */
 API_WEAK(WSOCK32, 10, 1) { return 0xffffffffu; }                  /* inet_addr: INADDR_NONE */
+/* (from the Vampire: Bloodlines port's stand-ins) */
+API_WEAK(WSOCK32, 6, 3) WSA_FAIL                                  /* getsockname */
+API_WEAK(WSOCK32, 12, 3) WSA_FAIL                                 /* ioctlsocket */
+API_WEAK(WSOCK32, 17, 6) WSA_FAIL                                 /* recvfrom */
+API_WEAK(WSOCK32, 20, 6) WSA_FAIL                                 /* sendto */
+API_WEAK(WSOCK32, 21, 5) WSA_FAIL                                 /* setsockopt */
+API_WEAK(WSOCK32, 112, 1) { wsa_error = ARG(0); return 0; }      /* WSASetLastError */
+API_WEAK(WSOCK32, 11, 1)                     /* inet_ntoa(in_addr): "a.b.c.d" in a buffer of its own */
+{
+    static uint32_t buf;
+    if (!buf)
+        buf = galloc(16);
+    uint32_t a = ARG(0);
+    snprintf(gptr(buf), 16, "%u.%u.%u.%u", a & 255, (a >> 8) & 255, (a >> 16) & 255, a >> 24);
+    return buf;
+}
 
-/* WS2_32 exports the same functions at the same ordinals */
-#define WS2_ALIAS(n) void w_WSOCK32_##n(CPU *c); __attribute__((weak)) void w_WS2_32_##n(CPU *c) { w_WSOCK32_##n(c); }
-WS2_ALIAS(1) WS2_ALIAS(2) WS2_ALIAS(3) WS2_ALIAS(4) WS2_ALIAS(8) WS2_ALIAS(9) WS2_ALIAS(10)
+/* WS2_32 exports the same functions at the same ordinals, except 10-12: WSOCK32's inet_addr,
+   inet_ntoa, ioctlsocket are WS2_32's 11, 12, 10 (Wine's wsock32.spec and ws2_32.spec; before
+   v0.2.66 WS2_32 #10 went to inet_addr) */
+#define WS2_AS(n, m) void w_WSOCK32_##m(CPU *c); __attribute__((weak)) void w_WS2_32_##n(CPU *c) { w_WSOCK32_##m(c); }
+#define WS2_ALIAS(n) WS2_AS(n, n)
+WS2_ALIAS(1) WS2_ALIAS(2) WS2_ALIAS(3) WS2_ALIAS(4) WS2_ALIAS(8) WS2_ALIAS(9)
 WS2_ALIAS(13) WS2_ALIAS(14) WS2_ALIAS(15) WS2_ALIAS(16) WS2_ALIAS(18) WS2_ALIAS(19) WS2_ALIAS(23)
 WS2_ALIAS(52) WS2_ALIAS(57) WS2_ALIAS(111) WS2_ALIAS(115) WS2_ALIAS(116)
+WS2_ALIAS(6) WS2_ALIAS(17) WS2_ALIAS(20) WS2_ALIAS(21) WS2_ALIAS(112)
+WS2_AS(10, 12) WS2_AS(11, 10) WS2_AS(12, 11)

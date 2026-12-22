@@ -3,17 +3,18 @@
    the repository: the bytecode the device is handed (Direct3D 8's, as vk_d3d8.c gives it to our
    Direct3D 9: DXVK's TranslateVertexShader8) becomes SPIR-V here, once per bytecode hash.
    This is etm-native's tools/d3d2spv.py (its compiler: shader model 1-3 to SPIR-V as DXVK 3.1.1's
-   dxbc-spirv converts them, so the pictures match DXVK's) written in C for what Direct3D 8 has: vs_1_0
-   and vs_1_1, ps_1_0 to ps_1_3. The meaning of each instruction follows DXVK, as d3d2spv.py's notes
+   dxbc-spirv converts them, so the pictures match DXVK's) written in C for vs_1_0 and vs_1_1,
+   ps_1_0 to ps_1_3 and shader model 2. The meaning of each instruction follows DXVK, as d3d2spv.py's notes
    record: "legacy" multiplies (0 x anything = 0) in mul, mad, the dot products and matrices, lrp; rsq
-   and log of |x|; ps_1_x constants clamped to [-1, 1]; vs_1_x colour outputs clamped to [0, 1]; ps_1_x
+   and log of |x|; ps_1_x constants clamped to [-1, 1]; vertex colour outputs clamped to [0, 1]; ps_1_x
    co-issued pairs read their sources before either writes; DXVK's multiply-add fusion (an add of a
    multiply's single-use result becomes an Fma); dot products as a chain of Fmas kept precise; the
    fog and the alpha test at the end of a pixel shader; float controls as DXVK asks (vk_d3d9.c
    module_get keeps what the device has). The interface is runtime/vk_abi.h's.
    Not here (logged; draws with such a shader are skipped): ps_1_4, texbeml, texreg2ar/gb, texm3x3 (the
    matrix alone; texm3x3pad, tex, spec and vspec are done), texm3x2depth, dst, relative addressing in
-   pixel shaders, the shadow filter (a depth compare takes one sample). */
+   pixel shaders, the shadow filter (a depth compare takes one sample). For model 2, as in
+   d3d2spv.py, just oC0 and oDepth, s0-s7, and rep (defi) and ifc/else as flow control. */
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdarg.h>
@@ -58,13 +59,14 @@ enum {
     OpFunctionEnd = 56, OpVariable = 59, OpLoad = 61, OpStore = 62, OpAccessChain = 65, OpDecorate = 71,
     OpMemberDecorate = 72, OpVectorShuffle = 79, OpCompositeConstruct = 80, OpCompositeExtract = 81,
     OpSampledImage = 86, OpImageSampleImplicitLod = 87, OpImageSampleDrefImplicitLod = 89, OpConvertFToS = 110,
-    OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpFSub = 131, OpFMul = 133, OpFDiv = 136, OpShiftRightLogical = 194,
-    OpBitwiseAnd = 199, OpSelect = 169, OpIEqual = 170, OpINotEqual = 171, OpULessThan = 176, OpFOrdEqual = 180,
-    OpFOrdNotEqual = 182, OpFOrdLessThan = 184, OpFOrdGreaterThan = 186, OpFOrdLessThanEqual = 188,
-    OpFOrdGreaterThanEqual = 190, OpLogicalAnd = 167, OpPhi = 245, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
+    OpFNegate = 127, OpIAdd = 128, OpFAdd = 129, OpISub = 130, OpFSub = 131, OpFMul = 133, OpFDiv = 136, OpShiftRightLogical = 194,
+    OpBitwiseAnd = 199, OpSelect = 169, OpIEqual = 170, OpINotEqual = 171, OpULessThan = 176, OpSLessThan = 177, OpFOrdEqual = 180,
+    OpFOrdNotEqual = 182, OpFUnordNotEqual = 183, OpFOrdLessThan = 184, OpFOrdGreaterThan = 186, OpFOrdLessThanEqual = 188,
+    OpFOrdGreaterThanEqual = 190, OpLogicalAnd = 167, OpPhi = 245, OpLoopMerge = 246, OpSelectionMerge = 247, OpLabel = 248, OpBranch = 249,
     OpBranchConditional = 250, OpReturn = 253, OpDemoteToHelperInvocation = 5380
 };
-enum { GLSL_RoundEven = 2, GLSL_FAbs = 4, GLSL_Floor = 8, GLSL_Fract = 10, GLSL_Exp2 = 29, GLSL_Log2 = 30,
+enum { GLSL_RoundEven = 2, GLSL_FAbs = 4, GLSL_FSign = 6, GLSL_Floor = 8, GLSL_Fract = 10, GLSL_Sin = 13, GLSL_Cos = 14,
+       GLSL_Exp2 = 29, GLSL_Log2 = 30,
        GLSL_InverseSqrt = 32, GLSL_FMin = 37, GLSL_FMax = 40, GLSL_FClamp = 43, GLSL_SClamp = 45, GLSL_Fma = 50 };
 enum { DEC_SpecId = 1, DEC_Block = 2, DEC_ArrayStride = 6, DEC_BuiltIn = 11, DEC_NonWritable = 24, DEC_Location = 30,
        DEC_Binding = 33, DEC_DescriptorSet = 34, DEC_Offset = 35, DEC_NoContraction = 42, DEC_Centroid = 16 };
@@ -218,7 +220,7 @@ static void deco1(Mod *m, uint32_t id, uint32_t d, uint32_t a) { INS(&m->annot, 
 /* ------------------------------------------------------------------ the bytecode */
 typedef struct { int typ, num, swz[4], mod, rel; } Src;
 typedef struct { int typ, num, mask, sat, shift, centroid; } Dst;
-typedef struct { int op, co, idx; int has_dst; Dst dst; Src src[4]; int nsrc; uint32_t dcl; const uint32_t *raw; int nraw; } Ins;
+typedef struct { int op, ctrl, co, idx; int has_dst; Dst dst; Src src[4]; int nsrc; uint32_t dcl; const uint32_t *raw; } Ins;
 
 static void tok_reg(uint32_t t, int *typ, int *num) { *typ = (int)(((t >> 28) & 7) | ((t >> 8) & 0x18)); *num = (int)(t & 0x7ff); }
 static Dst dst_of(uint32_t t)
@@ -227,7 +229,7 @@ static Dst dst_of(uint32_t t)
     tok_reg(t, &x.typ, &x.num);
     x.mask = (t >> 16) & 15;
     int rm = (t >> 20) & 15;
-    x.sat = rm & 1;
+    x.sat = rm & 1;                       /* _pp, as in d3d2spv.py, stays full precision */
     x.centroid = (rm & 4) != 0;
     int sh = (t >> 24) & 15;
     x.shift = sh >= 8 ? sh - 16 : sh;
@@ -240,12 +242,31 @@ static Src src_of(uint32_t t)
     int s = (t >> 16) & 0xff;
     for (int c = 0; c < 4; c++) x.swz[c] = (s >> (2 * c)) & 3;
     x.mod = (t >> 24) & 15;
-    x.rel = (t & (1 << 13)) != 0;          /* (shader model 1: a0.x) */
+    x.rel = (t & (1 << 13)) != 0;          /* 0 or 1 + component of a0 (shader model 1: a0.x) */
     return x;
 }
+enum { O_NOP = 0, O_MOV, O_ADD, O_SUB, O_MAD, O_MUL, O_RCP, O_RSQ, O_DP3, O_DP4, O_MIN, O_MAX, O_SLT, O_SGE, O_EXP, O_LOG,
+       O_LIT, O_DST, O_LRP, O_FRC, O_M4X4, O_M4X3, O_M3X4, O_M3X3, O_M3X2, O_DCL = 31, O_POW, O_CRS, O_SGN, O_ABS, O_NRM,
+       O_SINCOS, O_REP, O_ENDREP, O_IF, O_IFC, O_ELSE, O_ENDIF, O_MOVA = 46, O_DEFB, O_DEFI, O_TEXCOORD = 64,
+       O_TEXKILL, O_TEX, O_TEXBEM, O_TEXBEML, O_TEXM3X2PAD = 71, O_TEXM3X2TEX, O_EXPP = 78, O_LOGP, O_CND, O_DEF,
+       O_CMP = 88, O_DP2ADD = 90 };
+
 /* (opcode: has a destination, sources) */
-static int op_info(int op, int *has_dst, int *nsrc)
+static int op_info(int op, int major, int *has_dst, int *nsrc)
 {
+    if (major == 2) {
+        *has_dst = 1;
+        switch (op) {
+        case O_SGN: case O_SINCOS: *nsrc = 3; return 1;   /* including the two helper operands */
+        case O_POW: case O_CRS: case O_TEX: *nsrc = 2; return 1;
+        case O_ABS: case O_NRM: *nsrc = 1; return 1;
+        case O_REP: case O_ENDREP: case O_IF: case O_IFC: case O_ELSE: case O_ENDIF:
+            *has_dst = 0;
+            *nsrc = op == O_IFC ? 2 : op == O_REP || op == O_IF;
+            return 1;
+        }
+        if (op == O_TEXCOORD || (op >= O_TEXBEM && op < O_EXPP)) return 0;
+    }
     static const struct { int op, d, s; } t[] = {
         {0, 0, 0}, {1, 1, 1}, {2, 1, 2}, {3, 1, 2}, {4, 1, 3}, {5, 1, 2}, {6, 1, 1}, {7, 1, 1}, {8, 1, 2}, {9, 1, 2},
         {10, 1, 2}, {11, 1, 2}, {12, 1, 2}, {13, 1, 2}, {14, 1, 1}, {15, 1, 1}, {16, 1, 1}, {17, 1, 2}, {18, 1, 3},
@@ -256,10 +277,6 @@ static int op_info(int op, int *has_dst, int *nsrc)
         if (t[i].op == op) { *has_dst = t[i].d; *nsrc = t[i].s; return 1; }
     return 0;
 }
-enum { O_NOP = 0, O_MOV, O_ADD, O_SUB, O_MAD, O_MUL, O_RCP, O_RSQ, O_DP3, O_DP4, O_MIN, O_MAX, O_SLT, O_SGE, O_EXP, O_LOG,
-       O_LIT, O_DST, O_LRP, O_FRC, O_M4X4, O_M4X3, O_M3X4, O_M3X3, O_M3X2, O_DCL = 31, O_MOVA = 46, O_TEXCOORD = 64,
-       O_TEXKILL, O_TEX, O_TEXBEM, O_TEXBEML, O_TEXM3X2PAD = 71, O_TEXM3X2TEX, O_EXPP = 78, O_LOGP, O_CND, O_DEF,
-       O_CMP = 88, O_DP2ADD = 90 };
 
 /* ------------------------------------------------------------------ the compiler (d3d2spv.py Shader) */
 typedef struct { int typ, num; uint32_t var; } Reg;
@@ -270,6 +287,7 @@ typedef struct { int typ, num, usage, index; } Dcl;
 typedef struct { int j, si, k, mj, mk; } Fuse;          /* (add j, source si, component k) <- (mul mj, component mk) */
 typedef struct { int j, k; Val a, b; } Cap;
 typedef struct { Dst d; Val v; } Deferred;
+typedef struct { int op; uint32_t merge, otherwise, ctr, header, cont; } Flow;
 
 typedef struct {
     Mod m;
@@ -278,12 +296,13 @@ typedef struct {
     int nprog;
     Reg regs[64];
     int nregs;
-    Def defs[96];
+    Def defs[VK_VS_CONSTS];
     int ndefs;
-    VkShaderDef defl[96];
+    VkShaderDef defl[VK_VS_CONSTS];
     int ndefl;
+    const uint32_t *idef[16], *bdef[16];
     uint32_t cmax;
-    int rel, kills;
+    int rel, kills, depth;
     uint32_t inputs;
     InVar invars[32];
     int ninvars;
@@ -291,7 +310,7 @@ typedef struct {
     int nouts;
     Dcl dcls[32];
     int ndcls;
-    uint32_t samplers, proj_used;
+    uint32_t samplers, kinds, proj_used, centroid;
     int tex_made;
     uint32_t texvar[4], teximg[4], smp, pc;
     Val spec_kinds, spec_proj;
@@ -299,13 +318,92 @@ typedef struct {
     uint32_t fn, entry_label, cur_label;
     Fuse *fuse;
     int nfuse;
-    Cap caps[64];
+    Cap *caps;
     int ncaps;
+    Flow flow[64];
+    int nflow, has_flow;
     Deferred *deferred;
     int ndeferred, defer;
 } Sh;
 
 #define FAIL(s, ...) do { if (!(s)->m.err[0]) snprintf((s)->m.err, sizeof (s)->m.err, __VA_ARGS__); } while (0)
+
+/* The register files available to shader model 2 (including the longer ps_2_x programs).
+   The runtime's push constants cover s0-s7, as in d3d2spv.py. */
+static int sm2_reg(Sh *s, int typ, int num)
+{
+    switch (typ) {
+    case R_TEMP: return num < 32;
+    case R_INPUT: return num < (s->ps ? 2 : 16);
+    case R_CONST: return num < (s->ps ? VK_PS_CONSTS : VK_VS_CONSTS);
+    case R_CONSTINT: case R_CONSTBOOL: return num < 16;
+    case R_ADDR_TEX: return num < (s->ps ? 8 : 1);
+    case R_RASTOUT: return !s->ps && num < 3;
+    case R_ATTROUT: return !s->ps && num < 2;
+    case R_TEXOUT: return !s->ps && num < 8;
+    case R_SAMPLER: return s->ps && num < VK_MAX_SAMPLER_SLOTS;
+    case R_COLOROUT: case R_DEPTHOUT: return s->ps && num == 0;
+    }
+    return 0;
+}
+
+/* SM2's length counts parameter words, including immediates and each relative address.
+   Check the length before reading any of them. */
+static void decode_sm2(Sh *s, Ins *i, uint32_t t, int n)
+{
+    int op = i->op, p = 0, ns = 0;
+    const uint32_t *a = i->raw;
+    i->ctrl = (t >> 16) & 255;
+    if (t & (1u << 28)) { FAIL(s, "predicated instruction"); return; }
+    if (i->co) { FAIL(s, "co-issue in shader model 2"); return; }
+    int decl = op == O_DCL || op == O_DEF || op == O_DEFI || op == O_DEFB;
+    if (decl) {
+        if (n != (op == O_DCL || op == O_DEFB ? 2 : 5)) goto length;
+        if (op == O_DCL) i->dcl = a[p++];
+        i->has_dst = 1;
+    } else {
+        if (!op_info(op, 2, &i->has_dst, &ns)) { FAIL(s, "opcode %d", op); return; }
+        if (op >= O_REP && op <= O_ENDIF) s->has_flow = 1;
+    }
+    if (i->has_dst) {
+        if (p == n) goto length;
+        if (a[p] & (1 << 13)) { FAIL(s, "relative destination"); return; }
+        i->dst = dst_of(a[p++]);
+        int typ = i->dst.typ, num = i->dst.num;
+        if (!sm2_reg(s, typ, num)) { FAIL(s, "destination register %d.%d", typ, num); return; }
+        if (op == O_DCL) {
+            if (typ != R_INPUT && !(s->ps && (typ == R_ADDR_TEX || typ == R_SAMPLER)))
+                FAIL(s, "dcl register type %d", typ);
+            return;
+        }
+        if (decl) {
+            if (typ != (op == O_DEF ? R_CONST : op == O_DEFI ? R_CONSTINT : R_CONSTBOOL))
+                FAIL(s, "definition register type %d", typ);
+            return;
+        }
+        if (op == O_MOVA && (s->ps || typ != R_ADDR_TEX)) { FAIL(s, "mova destination"); return; }
+        if (op == O_TEXKILL && (!s->ps || (typ != R_TEMP && typ != R_ADDR_TEX && typ != R_INPUT))) {
+            FAIL(s, "texkill register"); return;
+        }
+    }
+    while (i->nsrc < ns) {
+        if (p == n) goto length;
+        Src *x = &i->src[i->nsrc++];
+        *x = src_of(a[p++]);
+        if (!sm2_reg(s, x->typ, x->num)) { FAIL(s, "source register %d.%d", x->typ, x->num); return; }
+        if (x->rel) {
+            if (p == n) goto length;
+            Src r = src_of(a[p++]);
+            if (s->ps || x->typ != R_CONST || r.typ != R_ADDR_TEX || r.num || r.rel || r.mod) {
+                FAIL(s, "relative address other than c[a0]"); return;
+            }
+            x->rel = 1 + r.swz[0];
+        }
+    }
+    if (p == n) return;
+length:
+    FAIL(s, "length %d for opcode %d", n, op);
+}
 
 static uint32_t fv(Sh *s, int n) { return t_fv(&s->m, n); }
 static uint32_t op1(Sh *s, uint32_t op, uint32_t rtype, const uint32_t *a, uint32_t n)
@@ -478,7 +576,7 @@ static Val const_load(Sh *s, int num, int rel)
         s->rel = 1;
         s->cmax = VK_VS_CONSTS;
         uint32_t it = t_i32(m);
-        uint32_t p = OP(s, OpAccessChain, t_ptr(m, SC_Function, it), addr_var(s), c_i32(m, 0).id);
+        uint32_t p = OP(s, OpAccessChain, t_ptr(m, SC_Function, it), addr_var(s), c_i32(m, rel - 1).id);
         uint32_t a = OP(s, OpLoad, it, p);
         uint32_t sum = OP(s, OpIAdd, it, a, idx.id);
         index = (Val){OP(s, OpExtInst, it, m->glsl, GLSL_SClamp, sum, c_i32(m, 0).id, c_i32(m, VK_VS_CONSTS - 1).id), it, 1};
@@ -511,6 +609,7 @@ static Val vs_input(Sh *s, int num)
         if (!dcl_find(s, R_INPUT, num, &usage, &index)) { FAIL(s, "vertex input v%d not declared", num); return c4(s, 0, 0, 0, 0); }
         int loc = vk_input_loc((unsigned)usage, (unsigned)index);
         if (loc < 0) { FAIL(s, "vertex input usage %d index %d", usage, index); return c4(s, 0, 0, 0, 0); }
+        if (s->major == 2 && (s->inputs & (1u << loc))) { FAIL(s, "duplicate input location %d", loc); return c4(s, 0, 0, 0, 0); }
         var = gvar(&s->m, t_ptr(&s->m, SC_Input, fv(s, 4)), SC_Input);
         deco1(&s->m, var, DEC_Location, (uint32_t)loc);
         s->inputs |= 1u << loc;
@@ -525,8 +624,9 @@ static Val ps_input(Sh *s, int typ, int num)
         int loc = (typ == R_INPUT ? VARY_COLOR : VARY_TEX) + num;
         var = gvar(&s->m, t_ptr(&s->m, SC_Input, fv(s, 4)), SC_Input);
         deco1(&s->m, var, DEC_Location, (uint32_t)loc);
-        /* (colours at the centroid of the covered samples, the rest at the pixel's centre: DXVK's io map) */
-        if (loc == VARY_COLOR || loc == VARY_COLOR + 1) deco(&s->m, var, DEC_Centroid);
+        /* (colours and _centroid inputs at the centroid of the covered samples: DXVK's io map) */
+        if (loc == VARY_COLOR || loc == VARY_COLOR + 1 || (s->major == 2 && (s->centroid >> loc & 1)))
+            deco(&s->m, var, DEC_Centroid);
         if (s->ninvars < 32) s->invars[s->ninvars++] = (InVar){1, typ, num, var};
     }
     return load4(s, var);
@@ -555,10 +655,16 @@ static uint32_t vs_out(Sh *s, int typ, int num)
 
 static Val src_raw(Sh *s, const Src *x)
 {
+    /* Matrix instructions advance the row register after decoding. */
+    if (s->major == 2 && !x->rel && !sm2_reg(s, x->typ, x->num)) {
+        FAIL(s, "source register %d.%d", x->typ, x->num);
+        return c4(s, 0, 0, 0, 0);
+    }
     switch (x->typ) {
     case R_CONST: return const_load(s, x->num, x->rel);
     case R_INPUT: return s->ps ? ps_input(s, R_INPUT, x->num) : vs_input(s, x->num);
     case R_ADDR_TEX:
+        if (s->ps && s->major == 2) return texcoord_in(s, x->num);
         if (s->ps) return load_reg(s, R_ADDR_TEX, x->num);  /* (ps_1_x's texture register: a temp) */
         FAIL(s, "a0 as a source");
         return c4(s, 0, 0, 0, 0);
@@ -593,7 +699,14 @@ static void write_dst(Sh *s, const Dst *d, Val v)
     switch (d->typ) {
     case R_TEMP: store_reg(s, reg(s, R_TEMP, d->num), v, d->mask); return;
     case R_ADDR_TEX:
-        if (s->ps) { store_reg(s, reg(s, R_ADDR_TEX, d->num), v, d->mask); return; }
+        if (s->ps && s->major == 1) { store_reg(s, reg(s, R_ADDR_TEX, d->num), v, d->mask); return; }
+        break;
+    case R_COLOROUT: case R_DEPTHOUT:
+        if (s->ps && s->major == 2) {
+            if (d->typ == R_DEPTHOUT) s->depth = 1;
+            store_reg(s, reg(s, d->typ, d->num), v, d->mask);
+            return;
+        }
         break;
     case R_RASTOUT: case R_ATTROUT: case R_TEXOUT:
         if (!s->ps) { uint32_t o = vs_out(s, d->typ, d->num); if (o) store_reg(s, o, v, d->mask); return; }
@@ -669,7 +782,7 @@ static Val branch(Sh *s, void *ctx, const Case *cs, int n)
     lab(s, merge);
     return (Val){OP(s, OpPhi, fv(s, 4), v1.id, end1, v2.id, end2), fv(s, 4), 4};
 }
-typedef struct { Val coord, tidx, sidx; } SampleCtx;
+typedef struct { Val coord, tidx, sidx; uint32_t bias; } SampleCtx;
 static Val sample_color(Sh *s, void *cp, int b)
 {
     SampleCtx *c = cp;
@@ -682,6 +795,7 @@ static Val sample_color(Sh *s, void *cp, int b)
     uint32_t si = OP(s, OpSampledImage, t_sampled(m, img), im, sm);
     static const int xyz[3] = {0, 1, 2};
     Val cc = shuffle(s, c->coord, xyz, b == 0 ? 2 : 3);
+    if (c->bias) return (Val){OP(s, OpImageSampleImplicitLod, fv(s, 4), si, cc.id, 1, c->bias), fv(s, 4), 4};
     return (Val){OP(s, OpImageSampleImplicitLod, fv(s, 4), si, cc.id), fv(s, 4), 4};
 }
 static Val sample_shadow(Sh *s, void *cp, int arg)
@@ -701,8 +815,9 @@ static Val sample_shadow(Sh *s, void *cp, int arg)
     uint32_t f = t_f32(m);
     return splat(s, (Val){OP(s, OpImageSampleDrefImplicitLod, f, si, cc.id, dref.id), f, 1}, 4);
 }
-/* sampler slot sl at coord (vec4), the kind of texture by the spec constant (ps_1_x declares none) */
-static Val sample(Sh *s, int sl, Val coord)
+/* A declared cube or volume has just one path. A 2D sampler may also be a depth
+   comparison, selected by the runtime. ps_1_x declares none, so needs all four. */
+static Val sample(Sh *s, int sl, Val coord, uint32_t bias)
 {
     Mod *m = &s->m;
     if (sl >= VK_MAX_SAMPLER_SLOTS) { FAIL(s, "sampler s%d", sl); return c4(s, 0, 0, 0, 0); }
@@ -711,18 +826,21 @@ static Val sample(Sh *s, int sl, Val coord)
     uint32_t p = OP(s, OpAccessChain, t_ptr(m, SC_PushConstant, t_u32(m)), s->pc, c_i32(m, 0).id, c_i32(m, sl).id);
     Val word = {OP(s, OpLoad, t_u32(m), p), t_u32(m), 1};
     SampleCtx c = {coord, {OP(s, OpBitwiseAnd, t_u32(m), word.id, c_u32(m, 0xffff).id), t_u32(m), 1},
-                   {OP(s, OpShiftRightLogical, t_u32(m), word.id, c_u32(m, 16).id), t_u32(m), 1}};
+                   {OP(s, OpShiftRightLogical, t_u32(m), word.id, c_u32(m, 16).id), t_u32(m), 1}, bias};
+    int fixed = (s->kinds >> (2 * sl)) & 3;
+    if (fixed >= 2) return sample_color(s, &c, fixed - 1);
     Val kind = spec_field(s, s->spec_kinds, 2 * sl, 2);
     Case cs[4];
     static const int order[4] = {1, 2, 3, 0};
-    for (int i = 0; i < 4; i++) {
+    int first = fixed ? 2 : 0;
+    for (int i = first; i < 4; i++) {
         int k = order[i];
         cs[i].has_cond = i < 3;
         if (i < 3) cs[i].cond = (Val){OP(s, OpIEqual, t_bool(m), kind.id, c_u32(m, (uint32_t)k).id), t_bool(m), 1};
         cs[i].fn = k == 3 ? sample_shadow : sample_color;
         cs[i].arg = k == 1 ? 1 : k == 2 ? 2 : 0;
     }
-    return branch(s, &c, cs, 4);
+    return branch(s, &c, cs + first, 4 - first);
 }
 /* ps_1_x tex: coord / coord.w when the slot's D3DTTFF_PROJECTED is set (spec constant), per component */
 static Val project(Sh *s, int sl, Val coord)
@@ -748,12 +866,12 @@ static Val extra(Sh *s, int i)
 static int is_fuse_cw(int op)
 {
     return op == O_MOV || op == O_ADD || op == O_SUB || op == O_MUL || op == O_MAD || op == O_MIN || op == O_MAX ||
-           op == O_SLT || op == O_SGE || op == O_LRP || op == O_CMP || op == O_CND || op == 35 /* abs */ ||
-           op == O_FRC || op == 34 /* sgn */;
+           op == O_SLT || op == O_SGE || op == O_LRP || op == O_CMP || op == O_CND || op == O_ABS ||
+           op == O_FRC || op == O_SGN;
 }
 static int is_fuse_scalar(int op)
 {
-    return op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_EXPP || op == O_LOGP || op == 32 /* pow */;
+    return op == O_RCP || op == O_RSQ || op == O_EXP || op == O_LOG || op == O_EXPP || op == O_LOGP || op == O_POW;
 }
 typedef struct { uint32_t key; int wj, wk; } LastW;        /* register component -> its writer (a plain mul's) */
 typedef struct { int wj, wk, n; int uj, usi, uk; } UseW;   /* a mul component's uses: the only one (u*), how many */
@@ -881,7 +999,7 @@ static Val add_fused(Sh *s, const Ins *i, Val x, Val y)
 static void mova(Sh *s, const Ins *i, Val v)
 {
     Mod *m = &s->m;
-    Val r = ext1(s, GLSL_Floor, splat(s, v, 4));
+    Val r = ext1(s, s->major == 1 ? GLSL_Floor : GLSL_RoundEven, splat(s, v, 4));
     uint32_t it = t_vec(m, t_i32(m), 4);
     uint32_t iv = OP(s, OpConvertFToS, it, r.id);
     uint32_t var = addr_var(s);
@@ -895,9 +1013,12 @@ static void texkill(Sh *s, const Ins *i)
 {
     Mod *m = &s->m;
     s->kills = 1;
-    Val v = texcoord_in(s, i->dst.num), mn = {0, 0, 0};
+    Val v, mn = {0, 0, 0};
+    if (s->major == 1) v = texcoord_in(s, i->dst.num);
+    else if (i->dst.typ == R_TEMP) v = load_reg(s, R_TEMP, i->dst.num);
+    else v = ps_input(s, i->dst.typ, i->dst.num);
     int have = 0;
-    for (int c = 0; c < 3; c++)
+    for (int c = 0; c < (s->major == 1 ? 3 : 4); c++)
         if (i->dst.mask >> c & 1) {
             Val x = extract(s, v, c);
             mn = have ? ext2(s, GLSL_FMin, x, mn) : x;
@@ -913,12 +1034,83 @@ static void texkill(Sh *s, const Ins *i)
     INS(&m->code, OpBranch, merge);
     lab(s, merge);
 }
+/* The structured subset in d3d2spv.py. A rep counter is local to its loop.
+   An ifc without an else still needs the false block named by its branch. */
+static void flow(Sh *s, const Ins *i)
+{
+    Mod *m = &s->m;
+    Flow *f = s->nflow ? &s->flow[s->nflow - 1] : NULL;
+    if (i->op == O_REP || i->op == O_IFC) {
+        if (s->nflow == 64) { FAIL(s, "flow nesting"); return; }
+        f = &s->flow[s->nflow++];
+        *f = (Flow){.op = i->op, .merge = mnew(m)};
+    }
+    switch (i->op) {
+    case O_REP: {
+        const Src *x = &i->src[0];
+        if (x->typ != R_CONSTINT || !s->idef[x->num]) { FAIL(s, "rep without defi"); return; }
+        int32_t count = (int32_t)s->idef[x->num][x->swz[0]];
+        uint32_t it = t_i32(m);
+        f->ctr = fvar(m, it);
+        INS(&m->code, OpStore, f->ctr, c_i32(m, count).id);
+        f->header = mnew(m);
+        f->cont = mnew(m);
+        uint32_t body = mnew(m);
+        INS(&m->code, OpBranch, f->header);
+        lab(s, f->header);
+        uint32_t c = OP(s, OpLoad, it, f->ctr);
+        uint32_t go = OP(s, OpSLessThan, t_bool(m), c_i32(m, 0).id, c);
+        INS(&m->code, OpLoopMerge, f->merge, f->cont, 0);
+        INS(&m->code, OpBranchConditional, go, body, f->merge);
+        lab(s, body);
+        return;
+    }
+    case O_ENDREP: {
+        if (!f || f->op != O_REP) { FAIL(s, "endrep without rep"); return; }
+        INS(&m->code, OpBranch, f->cont);
+        lab(s, f->cont);
+        uint32_t it = t_i32(m), c = OP(s, OpLoad, it, f->ctr);
+        INS(&m->code, OpStore, f->ctr, OP(s, OpISub, it, c, c_i32(m, 1).id));
+        INS(&m->code, OpBranch, f->header);
+        lab(s, f->merge);
+        s->nflow--;
+        return;
+    }
+    case O_IF: FAIL(s, "if on a bool register"); return;
+    case O_IFC: {
+        static const uint32_t cmp[] = {0, OpFOrdGreaterThan, OpFOrdEqual, OpFOrdGreaterThanEqual,
+                                       OpFOrdLessThan, OpFUnordNotEqual, OpFOrdLessThanEqual};
+        if (i->ctrl < 1 || i->ctrl > 6) { FAIL(s, "ifc comparison %d", i->ctrl); return; }
+        Val a = src(s, &i->src[0], 1), b = src(s, &i->src[1], 1);
+        Val c = cmpv(s, cmp[i->ctrl], a, b);
+        uint32_t lt = mnew(m);
+        f->otherwise = mnew(m);
+        INS(&m->code, OpSelectionMerge, f->merge, 0);
+        INS(&m->code, OpBranchConditional, c.id, lt, f->otherwise);
+        lab(s, lt);
+        return;
+    }
+    case O_ELSE: case O_ENDIF:
+        if (!f || f->op != O_IFC || (i->op == O_ELSE && !f->otherwise)) { FAIL(s, "else/endif without if"); return; }
+        INS(&m->code, OpBranch, f->merge);
+        if (f->otherwise) {
+            lab(s, f->otherwise);
+            f->otherwise = 0;
+            if (i->op == O_ELSE) return;
+            INS(&m->code, OpBranch, f->merge);
+        }
+        lab(s, f->merge);
+        s->nflow--;
+        return;
+    }
+}
 static void instr(Sh *s, const Ins *i)
 {
     Mod *m = &s->m;
 #define S(k) src(s, &i->src[k], 4)
     switch (i->op) {
     case O_NOP: return;
+    case O_REP: case O_ENDREP: case O_IF: case O_IFC: case O_ELSE: case O_ENDIF: flow(s, i); return;
     case O_MOV: {
         Val v = S(0);
         if (i->dst.typ == R_ADDR_TEX && !s->ps) { mova(s, i, v); return; }
@@ -941,8 +1133,9 @@ static void instr(Sh *s, const Ins *i)
         if (captured) {
             Val a2, b2;
             legacy(s, a, b, &a2, &b2);
+            /* Keep the old capture limit for byte-identical model 1 output. */
             for (int k = 0; k < 4; k++)
-                if (fuse_mul(s, i->idx, k) && s->ncaps < 64)
+                if (fuse_mul(s, i->idx, k) && (s->major == 2 || s->ncaps < 64))
                     s->caps[s->ncaps++] = (Cap){i->idx, k, extract(s, a2, k), extract(s, b2, k)};
             result(s, i, sv_fmul(s, a2, b2));
             return;
@@ -975,6 +1168,38 @@ static void instr(Sh *s, const Ins *i)
     case O_EXP: case O_EXPP: { Val x = S(0); result(s, i, ext1(s, GLSL_Exp2, x)); return; }
     case O_LOG: case O_LOGP: { Val x = S(0); result(s, i, ext1(s, GLSL_Log2, ext1(s, GLSL_FAbs, x))); return; }
     case O_FRC: { Val x = S(0); result(s, i, ext1(s, GLSL_Fract, x)); return; }
+    case O_ABS: result(s, i, ext1(s, GLSL_FAbs, S(0))); return;
+    case O_SGN: result(s, i, ext1(s, GLSL_FSign, S(0))); return;
+    case O_POW: {
+        Val a = extract(s, S(0), 0), b = extract(s, S(1), 0);
+        Val lg = ext1(s, GLSL_Log2, ext1(s, GLSL_FAbs, a));
+        result(s, i, ext1(s, GLSL_Exp2, mul(s, b, lg, 0)));   /* legacy multiply: 0^0 = 1 */
+        return;
+    }
+    case O_NRM: {
+        Val a = S(0);
+        Val scale = ext1(s, GLSL_InverseSqrt, dot(s, a, a, 3, NULL));
+        result(s, i, mul(s, a, scale, 0));
+        return;
+    }
+    case O_CRS: {
+        Val a = S(0), b = S(1), c[4];
+        for (int k = 0; k < 3; k++) {
+            int j = (k + 1) % 3, l = (k + 2) % 3;
+            Val x = mul(s, extract(s, a, j), extract(s, b, l), 0);
+            Val y = mul(s, extract(s, a, l), extract(s, b, j), 0);
+            c[k] = sub(s, x, y);
+        }
+        c[3] = cf(s, 0);
+        result(s, i, construct(s, c, 4));
+        return;
+    }
+    case O_SINCOS: {
+        Val x = extract(s, S(0), 0);
+        Val c[4] = {ext1(s, GLSL_Cos, x), ext1(s, GLSL_Sin, x), cf(s, 0), cf(s, 0)};
+        result(s, i, construct(s, c, 4));
+        return;
+    }
     case O_DP3: case O_DP4: { Val a = S(0), b = S(1); result(s, i, dot(s, a, b, i->op == O_DP3 ? 3 : 4, NULL)); return; }
     case O_DP2ADD: { Val a = S(0), b = S(1), c = extract(s, S(2), 0); result(s, i, dot(s, a, b, 2, &c)); return; }
     case O_M4X4: case O_M4X3: case O_M3X4: case O_M3X3: case O_M3X2: {
@@ -1006,10 +1231,23 @@ static void instr(Sh *s, const Ins *i)
         return;
     }
     case O_TEX: {
-        if (!s->ps || s->major != 1 || s->minor >= 4) { FAIL(s, "tex in this shader model"); return; }
+        if (!s->ps) { FAIL(s, "vertex texture"); return; }
+        if (s->major == 2) {
+            int sl = i->src[1].num;
+            if (i->src[1].typ != R_SAMPLER || !(s->samplers & (1u << sl))) {
+                FAIL(s, "texld requires a declared sampler (s%d)", sl); return;
+            }
+            Val coord = S(0);
+            uint32_t bias = 0;
+            if (i->ctrl == 1) coord = sv_fdiv(s, coord, extract(s, coord, 3));
+            else if (i->ctrl == 2) bias = extract(s, coord, 3).id;
+            else if (i->ctrl) { FAIL(s, "texld control %d", i->ctrl); return; }
+            result(s, i, sample(s, sl, coord, bias));
+            return;
+        }
         int sl = i->dst.num;
         Val coord = project(s, sl, texcoord_in(s, sl));
-        result(s, i, sample(s, sl, coord));
+        result(s, i, sample(s, sl, coord, 0));
         return;
     }
     case O_TEXCOORD: {
@@ -1031,7 +1269,7 @@ static void instr(Sh *s, const Ins *i)
         Val u = mad(s, extract(s, mat, 2), ty, mad(s, extract(s, mat, 0), tx, extract(s, coord, 0), 0), 0);
         Val v = mad(s, extract(s, mat, 3), ty, mad(s, extract(s, mat, 1), tx, extract(s, coord, 1), 0), 0);
         Val c[4] = {u, v, extract(s, coord, 2), extract(s, coord, 3)};
-        result(s, i, sample(s, sl, construct(s, c, 4)));
+        result(s, i, sample(s, sl, construct(s, c, 4), 0));
         return;
     }
     case O_TEXM3X2PAD: case 73 /* texm3x3pad */: return;
@@ -1068,7 +1306,7 @@ static void instr(Sh *s, const Ins *i)
             Val c[4] = {extract(s, r3, 0), extract(s, r3, 1), extract(s, r3, 2), cf(s, 0)};
             coord = construct(s, c, 4);
         }
-        result(s, i, sample(s, n, coord));
+        result(s, i, sample(s, n, coord, 0));
         return;
     }
     case O_TEXM3X2TEX: {
@@ -1076,7 +1314,7 @@ static void instr(Sh *s, const Ins *i)
         Val tn = src(s, &i->src[0], 3);
         Val u = dot(s, texcoord_in(s, n - 1), tn, 3, NULL), w = dot(s, texcoord_in(s, n), tn, 3, NULL);
         Val c[4] = {u, w, cf(s, 0), cf(s, 0)};
-        result(s, i, sample(s, n, construct(s, c, 4)));
+        result(s, i, sample(s, n, construct(s, c, 4), 0));
         return;
     }
     }
@@ -1169,10 +1407,15 @@ static void finish_ps(Sh *s)
     Mod *m = &s->m;
     uint32_t out = gvar(m, t_ptr(m, SC_Output, fv(s, 4)), SC_Output);
     deco1(m, out, DEC_Location, 0);
-    Val col = load_reg(s, R_TEMP, 0);
+    Val col = load_reg(s, s->major == 1 ? R_TEMP : R_COLOROUT, 0);
     col = fog(s, col);
     alpha_test(s, col);
     INS(&m->code, OpStore, out, col.id);
+    if (s->depth) {
+        uint32_t dv = gvar(m, t_ptr(m, SC_Output, t_f32(m)), SC_Output);
+        deco1(m, dv, DEC_BuiltIn, 22);                    /* FragDepth */
+        INS(&m->code, OpStore, dv, extract(s, load_reg(s, R_DEPTHOUT, 0), 0).id);
+    }
 }
 static void finish_vs(Sh *s)
 {
@@ -1213,6 +1456,27 @@ static void finish_vs(Sh *s)
     }
 }
 
+static void dcl(Sh *s, const Ins *i)
+{
+    int num = i->dst.num, typ = i->dst.typ;
+    if (!s->ps) {
+        if (s->ndcls < 32) s->dcls[s->ndcls++] = (Dcl){typ, num, (int)(i->dcl & 31), (int)((i->dcl >> 16) & 15)};
+        else if (s->major == 2) FAIL(s, "too many input declarations");
+        return;
+    }
+    if (s->major == 1) return;
+    if (typ == R_SAMPLER) {
+        uint32_t tt = (i->dcl >> 27) & 15;
+        if (tt < 2 || tt > 4) { FAIL(s, "sampler type %u", tt); return; }
+        if (s->samplers & (1u << num)) { FAIL(s, "duplicate sampler s%d", num); return; }
+        s->samplers |= 1u << num;
+        s->kinds |= (tt - 1) << (2 * num);
+    } else if (i->dst.centroid) {
+        int loc = (typ == R_INPUT ? VARY_COLOR : VARY_TEX) + num;
+        s->centroid |= 1u << loc;
+    }
+}
+
 /* the whole shader: its SPIR-V (NULL: it cannot be, s->m.err says why) */
 static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *nwords)
 {
@@ -1222,36 +1486,47 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
     uint32_t v = code[0];
     s->ps = v >> 16 == 0xffff;
     s->major = (int)((v >> 8) & 0xff), s->minor = (int)(v & 0xff);
-    if (s->major != 1 || (s->ps && s->minor >= 4)) { FAIL(s, "%s_%d_%d", s->ps ? "ps" : "vs", s->major, s->minor); return NULL; }
+    if ((v >> 16 != 0xfffe && !s->ps) ||
+        !((s->major == 1 && (!s->ps || s->minor < 4)) || (s->major == 2 && s->minor <= 1))) {
+        FAIL(s, "%s_%d_%d", s->ps ? "ps" : "vs", s->major, s->minor); return NULL;
+    }
     wpush(&m->caps, 1);                                  /* Shader */
     if (s->ps) { wpush(&m->caps, 5302); wpush(&m->caps, 50); wpush(&m->caps, 5379); }
     /* decode */
     s->prog = calloc(ntok, sizeof *s->prog);
+    int ended = 0;
     for (uint32_t k = 1; k < ntok; ) {
         uint32_t t = code[k], op = t & 0xffff, n;
-        if (t == 0xffff) break;
-        if (op == 0xfffe) { k += 1 + ((t >> 16) & 0x7fff); continue; }
-        if (op == O_DEF) n = 5;
+        if (t == 0xffff) { ended = 1; break; }
+        if (op == 0xfffe) n = (t >> 16) & 0x7fff;
+        else if (s->major == 2) n = (t >> 24) & 15;
+        else if (op == O_DEF) n = 5;
         else for (n = 0; k + 1 + n < ntok && (code[k + 1 + n] & 0x80000000u); n++) ;
+        if (n > ntok - k - 1) { FAIL(s, "truncated opcode %u", op); return NULL; }
+        if (op == 0xfffe) { k += 1 + n; continue; }
         Ins *i = &s->prog[s->nprog++];
         i->op = (int)op;
         i->co = (t >> 30) & 1;
         i->raw = code + k + 1;
-        i->nraw = (int)n;
-        if (op == O_DCL) {
+        if (s->major == 2) {
+            decode_sm2(s, i, t, (int)n);
+            if (m->err[0]) return NULL;
+        } else if (op == O_DCL) {
+            if (n < 2) { FAIL(s, "truncated dcl"); return NULL; }
             i->dcl = code[k + 1];
             i->dst = dst_of(code[k + 2]);
         } else if (op == O_DEF) {
             i->dst = dst_of(code[k + 1]);
         } else {
             int hd, ns;
-            if (!op_info((int)op, &hd, &ns)) { FAIL(s, "opcode %u", op); return NULL; }
+            if (!op_info((int)op, 1, &hd, &ns)) { FAIL(s, "opcode %u", op); return NULL; }
             uint32_t p = 0;
             if (hd && n) { i->has_dst = 1; i->dst = dst_of(code[k + 1]); p = 1; }
             while (p < n && i->nsrc < 4) i->src[i->nsrc++] = src_of(code[k + 1 + p++]);
         }
         k += 1 + n;
     }
+    if (s->major == 2 && !ended) { FAIL(s, "missing END"); return NULL; }
     uint32_t vd = t_void(m);
     s->fn = mnew(m);
     s->entry_label = mnew(m);
@@ -1276,13 +1551,25 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
     for (int k = 0; k < s->nprog; k++) {
         Ins *i = &s->prog[k];
         if (i->op == O_DCL) {
-            if (s->ps) continue;                         /* (ps_1_x has none) */
-            if (s->ndcls < 32) s->dcls[s->ndcls++] = (Dcl){i->dst.typ, i->dst.num, (int)(i->dcl & 31), (int)((i->dcl >> 16) & 15)};
+            dcl(s, i);
+            if (m->err[0]) return NULL;
+            continue;
+        }
+        /* Only the float definitions go to the runtime. rep consumes defi directly.
+           defb is recorded, though the reference has no boolean flow instructions. */
+        if (i->op == O_DEFI || i->op == O_DEFB) {
+            const uint32_t **defs = i->op == O_DEFI ? s->idef : s->bdef;
+            if (defs[i->dst.num]) { FAIL(s, "duplicate definition %d.%d", i->dst.typ, i->dst.num); return NULL; }
+            defs[i->dst.num] = i->raw + 1;
             continue;
         }
         if (i->op == O_DEF) {
-            if (s->ndefs < 96) s->defs[s->ndefs++] = (Def){i->dst.typ, i->dst.num, c_vecb(m, i->raw + 1, 4)};
-            if (i->dst.typ == R_CONST && s->ndefl < 96) {
+            int limit = s->major == 1 ? 96 : VK_VS_CONSTS;
+            if (s->major == 2)
+                for (int j = 0; j < s->ndefs; j++)
+                    if (s->defs[j].num == i->dst.num) { FAIL(s, "duplicate definition c%d", i->dst.num); return NULL; }
+            if (s->ndefs < limit) s->defs[s->ndefs++] = (Def){i->dst.typ, i->dst.num, c_vecb(m, i->raw + 1, 4)};
+            if (i->dst.typ == R_CONST && s->ndefl < limit) {
                 s->defl[s->ndefl].reg = (uint32_t)i->dst.num;
                 memcpy(s->defl[s->ndefl].v, i->raw + 1, 16);
                 s->ndefl++;
@@ -1294,7 +1581,8 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
         n++;
     }
     s->nprog = n;
-    fusions(s);
+    if (!s->has_flow) fusions(s);
+    if (s->nfuse) s->caps = calloc((size_t)s->nfuse, sizeof *s->caps);
     for (int k = 0; k < s->nprog && !m->err[0]; k++) {
         Ins *i = &s->prog[k];
         if (k + 1 < s->nprog && s->prog[k + 1].co) {
@@ -1309,6 +1597,7 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
         }
         instr(s, i);
     }
+    if (s->nflow) FAIL(s, "unclosed flow control");
     if (m->err[0]) return NULL;
     if (s->ps) finish_ps(s);
     else finish_vs(s);
@@ -1360,6 +1649,7 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
         ins_a(&out, OpEntryPoint, a, na);
     }
     if (s->ps) INS(&out, OpExecutionMode, s->fn, 7);     /* OriginUpperLeft */
+    if (s->depth) INS(&out, OpExecutionMode, s->fn, 12); /* DepthReplacing */
     INS(&out, OpExecutionMode, s->fn, 4462, 32);         /* RoundingModeRTE */
     INS(&out, OpExecutionMode, s->fn, 4460, 32);         /* DenormFlushToZero */
     INS(&out, 331, s->fn, 6028, tf, fc2);                /* OpExecutionModeId FPFastMathDefault */
@@ -1379,6 +1669,7 @@ static void sh_free(Sh *s)
     free(m->keys);
     free(s->prog);
     free(s->fuse);
+    free(s->caps);
     free(s->deferred);
 }
 
@@ -1516,10 +1807,11 @@ const VkShaderMeta *vk_spv_compile(const uint32_t *code, uint32_t ntokens, uint6
         mt->nwords = nw;
         mt->major = (uint8_t)s->major;
         mt->minor = (uint8_t)s->minor;
-        mt->flags = (uint8_t)((s->ps ? VK_SH_PIXEL : 0) | (s->rel ? VK_SH_RELATIVE : 0) | (s->kills ? VK_SH_KILL : 0));
+        mt->flags = (uint8_t)((s->ps ? VK_SH_PIXEL : 0) | (s->rel ? VK_SH_RELATIVE : 0) |
+                              (s->depth ? VK_SH_DEPTH : 0) | (s->kills ? VK_SH_KILL : 0));
         mt->inputs = s->inputs;
         mt->samplers = s->samplers;
-        mt->kinds = 0;                                   /* (ps_1_x: any, by the spec constant) */
+        mt->kinds = s->kinds;
         mt->proj = s->proj_used;
         mt->cmax = s->cmax;
         if (s->ndefl) {

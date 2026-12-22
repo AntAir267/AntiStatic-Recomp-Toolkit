@@ -110,6 +110,20 @@ class PE:
             out = [(self.base + s['va'], self.base + s['va'] + max(s['vsize'], s['rsize']))]
         return out
 
+    def code_spans(self):
+        """text_ranges() with neighbours joined where no other section lies between them (only the
+        page padding after a section): what the runtime's module table holds, up to 8 a module.
+        Bloodlines' binkw32.dll has 31 code sections back to back (.text, BINK, BINK16 ...), one span
+        [verified: its section table]."""
+        others = [self.base + s['va'] for s in self.sections if not s['flags'] & (0x20 | 0x20000000)]
+        out = []
+        for lo, hi in sorted(self.text_ranges()):
+            if out and not any(out[-1][1] <= o < lo for o in others) and lo >= out[-1][1]:
+                out[-1] = (out[-1][0], max(out[-1][1], hi))
+            else:
+                out.append((lo, hi))
+        return out
+
     def text_range(self):
         """(start, end) spanning every code section."""
         r = self.text_ranges()

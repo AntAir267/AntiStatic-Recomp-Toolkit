@@ -572,6 +572,7 @@ static int delete_file(const char *name)
     if (!ok) set_last_error(2);
     return ok;
 }
+int runtime_delete_file(const char *name) { return delete_file(name); }   /* (standins.c's ReleaseStgMedium) */
 API(KERNEL32, DeleteFileA, 1) { return delete_file(gstr(ARG(0))); }
 API(KERNEL32, DeleteFileW, 1) { char b[1024]; return delete_file(gwstr(ARG(0), b, sizeof b)); }
 

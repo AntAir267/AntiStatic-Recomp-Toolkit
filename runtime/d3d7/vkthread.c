@@ -239,10 +239,14 @@ typedef struct {
     float fog_end, fog_start;
     int smoke_parts, has_puff;
     VkPuff puff;
-    int ws_race_depth, ws_hud_depth, ws_menu_depth;
+    int ws_race_depth, ws_hud_depth, ws_menu_depth, ws_projected_view_depth;
     float ws_world_aspect;
     float squeeze;
 } CtxSnap;
+
+/* the port raises it around views a widened camera projected (widescreen.h); sent with each frame's
+   context like the other widescreen counters */
+int ws_projected_view_depth;
 
 static CtxSnap ctx_sent;
 static int ctx_valid;
@@ -268,6 +272,7 @@ static void send_ctx(void)
     c.ws_race_depth = ws_race_depth;
     c.ws_hud_depth = ws_hud_depth;
     c.ws_menu_depth = ws_menu_depth;
+    c.ws_projected_view_depth = ws_projected_view_depth;
     c.ws_world_aspect = ws_world_aspect;
     c.squeeze = vk_squeeze;
     if (ctx_valid && !memcmp(&c, &ctx_sent, sizeof c))
@@ -327,6 +332,7 @@ static void ctx_inline(void)
     vkr.ws_race_depth = ws_race_depth;
     vkr.ws_hud_depth = ws_hud_depth;
     vkr.ws_menu_depth = ws_menu_depth;
+    vkr.ws_projected_view_depth = ws_projected_view_depth;
     vkr.ws_world_aspect = ws_world_aspect;
     vkr.squeeze = vk_squeeze;
 }
@@ -351,6 +357,7 @@ static void run(const Cmd *c)
         vkr.ws_race_depth = s->ws_race_depth;
         vkr.ws_hud_depth = s->ws_hud_depth;
         vkr.ws_menu_depth = s->ws_menu_depth;
+        vkr.ws_projected_view_depth = s->ws_projected_view_depth;
         vkr.ws_world_aspect = s->ws_world_aspect;
         vkr.squeeze = s->squeeze;
         break;

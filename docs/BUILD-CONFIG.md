@@ -11,7 +11,7 @@ Every key but `NAME` and `MODULES` (or `SHA256`) is optional.
 | Key | Form | Meaning |
 | --- | --- | --- |
 | `NAME` | `'mygame-1.0'` | The build's name, written into `image.h` as `BUILD_NAME`. |
-| `MODULES` | `[dict(file=, sha256=, base=None, load='start'), ...]` | The program and the DLLs translated with it, the program first. `base`: where the runtime maps it (`None`: its preferred base; another base applies its relocations). `load`: `'start'` if it's loaded with the program, anything else if the program loads it itself (LoadLibrary). The older form `(name, file, sha256[, base])` is read too. |
+| `MODULES` | `[dict(file=, sha256=, base=None, load='start'), ...]` | The program and the DLLs translated with it, the program first. `base`: where the runtime maps it (`None`: its preferred base; another base applies its relocations). `load`: `'start'` if it's loaded with the program, anything else if the program loads it itself (LoadLibrary). Since v0.2.66 the order matters less: a DLL's translated imports start before it does, as on Windows, and so do the program's own imports. A module may have any number of code sections, as long as no more than 8 groups of them are separated by other sections. The older form `(name, file, sha256[, base])` is read too. |
 | `SHA256` | `'...'` | Instead of `MODULES` for a single program: then the first argument to `recomp.py` is the `.exe` itself. |
 
 ## Finding the code

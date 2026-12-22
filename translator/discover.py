@@ -40,6 +40,35 @@ def _string_at(pe, a):
     return n >= 4 and 2 * n + 1 < len(b) and b[2 * n] == 0 and b[2 * n + 1] == 0
 
 
+def _call_through_string(pe, dec, a):
+    """Code that reads as a short string: MSVC's argument pushes before a call, `push reg; push imm32;
+    call f`, with the string's NUL inside the immediate and f in the code section, the argument taken
+    back right after (add esp, 4 or pop ecx). `push esi; push 978h; call f` reads "Vhx\t" [verified: Bloodlines'
+    client.dll, 404 functions lost to the string rule, found by the Vampire port (GPT-6.3-Astra's
+    diagnosis, checked by its rerun)]. Only this shape: a string followed by a real call can decode as
+    `push imm32` ("help") or a few adds (UTF-16) before it (Astra's second review), so a register push
+    first and an ASCII immediate are required."""
+    if not (0x50 <= pe.u8(a) <= 0x57 and pe.u8(a + 1) == 0x68):
+        return False
+    b = pe.bytes(a, 6)
+    if len(b) < 6 or 0 not in b[2:6] or 0 in b[:2]:
+        return False                        # (the NUL must be in the immediate)
+    call = dec.at(a + 6)
+    if call is None or call.mn != 'call' or call.raw[:1] != b'\xe8' or not call.ops or call.ops[0][0] != 'i':
+        return False
+    t = call.ops[0][1]
+    if t == call.next or not pe.in_text(t):
+        return False
+    # ... and the caller takes its one argument back at once, or after keeping the result (`mov reg, eax`):
+    # Bloodlines' are `call operator new; mov esi, eax; add esp, 4`. A string followed by a call can't
+    # be told from code by the call alone ("White" decodes as push edi; push imm: Astra's second review).
+    i = dec.at(call.next)
+    if i is not None and i.mn == 'mov' and i.raw[:1] in (b'\x8b', b'\x89') and len(i.ops) == 2 and \
+            i.ops[0][0] == 'r' and i.ops[1][:2] == ('r', 'eax'):
+        i = dec.at(i.next)                  # (mov reg, eax: the result kept first)
+    return i is not None and i.raw in (b'\x83\xc4\x04', b'\x59')
+
+
 def data_at(pe, dec, a, n=3):
     """Bytes at a that are data, not a function's start (code pointers found in data, exports):
     - one of the first n instructions reads across a relocated word: a relocation inside a real
@@ -47,8 +76,9 @@ def data_at(pe, dec, a, n=3):
       offset FuncInfo` names, vtables, CRuntimeClass and message-map structures in MFC71's .text:
       ~520 of its "functions" [verified: work/upstream/REVIEW-pcrecomp-discovery.md, LA Rush]);
     - a NUL-terminated string (pcrecomp 6d1af42: `push offset "CLSID"`), unless it opens with two
-      register pushes (62d538b: push ebx; push esi; push edi; push 0 reads "SVWj") or its first
-      instructions hold a relocated address.
+      register pushes (62d538b: push ebx; push esi; push edi; push 0 reads "SVWj"), its first
+      instructions hold a relocated address, or it is MSVC's `push reg; push imm32; call f` with the
+      string's end in the immediate (_call_through_string).
     Only in a module with relocations: without them neither test can tell."""
     sites = getattr(pe, 'reloc_sites', None)
     if not sites:
@@ -71,7 +101,7 @@ def data_at(pe, dec, a, n=3):
                 break
             code = code or any(i.addr < r and r + 4 <= i.next for r in range(i.addr + 1, i.next) if r in sites)
             x = i.next
-        if not code:
+        if not code and not _call_through_string(pe, dec, a):
             return True
     x = a
     for _ in range(n):

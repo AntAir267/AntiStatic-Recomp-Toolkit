@@ -3,6 +3,52 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.66 (2026-12-21)
+
+From the Vampire: The Masquerade - Bloodlines port (its first translation and builds, 2026-12-16):
+- **Code that reads as a short string is kept as code** (translator/discover.py): MSVC's `push esi;
+  push 978h; call f` reads as the string "Vhx\t", so the string rule threw away 404 of Bloodlines'
+  client.dll functions. That shape is code: a register push, a push whose number holds the string's NUL,
+  a direct call into the code section, and the argument taken back at once (`add esp, 4` or `pop
+  ecx`, maybe after `mov reg, eax`), as MSVC's `new` does. Anything else reads as before: looser rules
+  let real strings through ("help" or "White" before a real call), so a callee that pops its own
+  argument stays refused. `make translatortest` checks both sides.
+- **More than 8 code sections**: the module table holds a module's code sections joined where nothing
+  else lies between them, so binkw32.dll's 31 back-to-back sections fit in one.
+- **DLLs start after their imports, as on Windows** (runtime/win32/main.c; table.c's new
+  `module_deps`): a DLL loaded by name starts the translated DLLs it imports first (Bloodlines'
+  launcher.dll never started msvcrt.dll), and the program's imports start even when the build
+  didn't mark them 'start'. Such DLLs get static TLS, as a 'start' one does, a forwarded import counts
+  its DLL too, and thread start and end notices go in the order the DLLs started (an end in reverse,
+  as Wine does); the 64-module limit is gone. A translation made before v0.2.66 has no `module_deps`
+  and starts as before.
+- **EXTRA_ENTRIES, NOT_ENTRIES, JUMP_TABLES and NORETURN_IMPORTS are optional**, as BUILD-CONFIG.md
+  always said.
+- **76 Windows stand-ins** (runtime/win32/standins.c, rewritten from the port's): DBGHELP, the WINMM
+  mixer, MIDI and joystick, the clipboard, console, crypto and drag and drop answer "not there" as
+  Windows does; ExpandEnvironmentStrings, GetProfileString, PathRemoveFileSpec and UuidCreate work.
+  Six more Winsock calls fail as the others do, and inet_ntoa works. All are defaults a port's own
+  definition replaces.
+- **Fixed: WS2_32's ordinals 10-12** are ioctlsocket, inet_addr and inet_ntoa (WSOCK32 numbers the
+  same three 12, 10, 11). Since v0.2.1 WS2_32 #10 went to inet_addr, popping 8 bytes too few from a
+  game calling ioctlsocket by ordinal. No current port does (Stranglehold has its own); rebuild only.
+- **Shader model 2 in runtime/vk9** (vk_spv.c, GPT-6.3-Astra's patch, reviewed): vs_2_0, ps_2_0 and
+  part of ps_2_x, with rep and ifc/else. Model 1 output is unchanged: `make vk9sm2test` compares it with
+  v0.2.65's compiler. No Direct3D 9 front end yet, so no game uses it.
+
+From the 1NSANE port (issues #13, #14, #20, #21; GPT-6.3-Astra's diagnoses, checked there):
+- **`ws_projected_view_depth`** (runtime/d3d7/widescreen.h): a port raises it around views whose bounds
+  a widened camera projected (1NSANE's in-car mirrors). Their draws and depth clear then move outward
+  with the widening. It goes to the render thread with each draw's context, like the other widescreen
+  counters.
+- **The coplanar model environment pass gets no depth bias** (runtime/d3d7/vk.c): with ZBIAS 1 as
+  -256 units on D24/D32, the shine of hidden surfaces showed through cars from distant cameras.
+
+Moving to v0.2.66: regenerate to get the translator fixes (data_at, the joined code sections,
+`module_deps`). Without it, a port builds and runs as on v0.2.65. 1NSANE already carried the d3d7 fixes
+as patches 0001-0003, which it now drops. Another Direct3D 7 port's pictures change only where it draws
+that exact pass; if its image check differs there, re-record that baseline.
+
 ## v0.2.65 (2026-11-30)
 
 - **tools/audit_public.py also fails on the private setup's names**: its play sandbox, launcher, Xbox

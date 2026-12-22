@@ -5,6 +5,10 @@
 #include "runtime.h"
 #include "input.h"
 
+/* a translation made before v0.2.66 has no module_deps (table.c): no module imports from another.
+   Here, not in main.c, which reads it: there its size is unknown, as the real one's is. */
+__attribute__((weak)) const short module_deps[] = {-1};
+
 __attribute__((weak)) void input_key(int dik, int down) { (void)dik; (void)down; }
 __attribute__((weak)) void input_focus(int focused) { (void)focused; }
 __attribute__((weak)) int input_dik_from_hid(unsigned usage) { (void)usage; return 0; }

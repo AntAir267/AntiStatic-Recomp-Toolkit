@@ -57,6 +57,12 @@ def load_config(path):
     spec = importlib.util.spec_from_file_location('buildcfg', path)
     cfg = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cfg)
+    # the keys docs/BUILD-CONFIG.md calls optional that the translator reads directly (a config
+    # without them stopped with an AttributeError: the Vampire port's first run)
+    for key, empty in (('EXTRA_ENTRIES', list), ('NOT_ENTRIES', list), ('JUMP_TABLES', dict),
+                       ('NORETURN_IMPORTS', list)):
+        if not hasattr(cfg, key):
+            setattr(cfg, key, empty())
     return cfg
 
 
@@ -576,14 +582,37 @@ def main():
         fh.write('const ModuleEntry module_table[] = {\n')
         for d in cfg.MODULES:
             m = img.by_name[os.path.basename(d['file'].replace('\\', '/')).lower()]
-            texts = m.text_ranges()
+            texts = m.code_spans()
             if len(texts) > 8:
-                sys.exit('%s has more than 8 code sections' % m.name)
+                sys.exit('%s has code sections in more than 8 places apart (runtime/cpu/tables.h '
+                         'ModuleEntry.text holds 8)' % m.name)
             fh.write('    {"%s", "%s", "%s", 0x%08xu, 0x%08xu, 0x%08xu, %d, {%s}, 0x%08xu, %d, %d},\n' % (
                 d.get('name', m.name), m.file, d['sha256'], m.base, m.size_of_image, m.entry or 0, len(texts),
                 ', '.join('{0x%08xu, 0x%08xu}' % r for r in texts), m.preferred_base, int(m.is_dll),
                 int(d['load'] == 'start')))
         fh.write('};\nconst int module_count = %d;\n\n' % len(cfg.MODULES))
+        # which translated modules each one imports from (pairs of module_table indexes, then -1):
+        # the runtime starts those first, as Windows does (a DLL's imports before its DllMain)
+        index = {}
+        for k, d in enumerate(cfg.MODULES):
+            index[os.path.basename(d['file'].replace('\\', '/')).lower()] = k
+        fh.write('const short module_deps[] = {\n')
+        for k, d in enumerate(cfg.MODULES):
+            m = img.by_name[os.path.basename(d['file'].replace('\\', '/')).lower()]
+            deps = []
+            for dll, _name, iat in m.imports:
+                t = links.get(iat)
+                if not t:
+                    continue
+                # the DLL the import names (Windows loads it even when the export forwards on), then the
+                # one that holds the function (a forwarder's target)
+                for tm in (img.by_name.get(dll.lower()), img.module_at(t[0])):
+                    j = index.get(tm.name.lower()) if tm is not None and tm is not m else None
+                    if j is not None and j not in deps:
+                        deps.append(j)
+            for j in deps:
+                fh.write('    %d, %d,   /* %s imports from %s */\n' % (k, j, m.name, cfg.MODULES[j]['file'].replace('*/', '* /')))
+        fh.write('    -1\n};\n\n')
         for t in prog.tables:
             fh.write('uint32_t reloc_%s = 0x%08xu, limit_%s = %du;\n' % (t['name'], t['base'], t['name'], t['count']))
         for a, h in sorted(prog.hooks.items()):

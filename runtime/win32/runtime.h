@@ -12,6 +12,7 @@ const ModuleEntry *module_at(uint32_t addr);
 int loader_module_at(int i, uint32_t *base, uint32_t *size);
 void drop_key_messages(void);        /* key messages waiting in the queue thrown away */   /* module i's place, -1 past the last */
 int module_started(const ModuleEntry *m);              /* a DLL loaded later: not until LoadLibrary */
+int module_at_startup(const ModuleEntry *m);          /* it starts with the program (main.c) */
 void module_attach(const ModuleEntry *m, CPU *c);      /* its DllMain(PROCESS_ATTACH), once */
 void dlls_thread_notify(CPU *c, int reason);           /* DLL_THREAD_ATTACH 2 / DETACH 3 */
 
@@ -166,6 +167,7 @@ int log_fd(void);
 int eh_test_throw(CPU *c);
 uint32_t current_thread_id(void);
 void set_last_error(uint32_t e);
+int runtime_delete_file(const char *guest_name);      /* DeleteFile's work (files.c): 1 if it went */
 uint32_t get_last_error(void);
 void process_exit(int code) __attribute__((noreturn));
 void game_exit(int code) __attribute__((noreturn));   /* the game quitting: 0 to the launcher in real runs */

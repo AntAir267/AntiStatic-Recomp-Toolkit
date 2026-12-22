@@ -121,6 +121,7 @@ VkrCtx vkr;
 #define ws_race_depth (vkr.ws_race_depth)
 #define ws_hud_depth (vkr.ws_hud_depth)
 #define ws_menu_depth (vkr.ws_menu_depth)
+#define ws_projected_view_depth (vkr.ws_projected_view_depth)
 #define ws_world_aspect (vkr.ws_world_aspect)
 #define gfx_gamma (vkr.gamma)
 
@@ -2473,6 +2474,11 @@ static int screen_sized(const Surface *s)
 /* Program x (its pixels) -> GPU x for things that keep their 4:3 shape (centred). */
 static float ui_x(const GpuImg *c, float x) { return x * c->sy + c->ox; }
 
+/* A port's views whose bounds were projected by a widened camera (1NSANE's in-car mirrors: the glass's
+   corners through the race camera, 0x41cb20): while ws_projected_view_depth > 0, a widened view smaller
+   than the picture also moves its centre outward by the widening, to where that camera put it. (The
+   port's counter lives in vkthread.c; the renderer reads it as the frame was drawn, vkr's copy.) */
+
 /* The GPU image of a render target, res_scale times the surface's size; created from (and
    refreshed after CPU writes to) memory; resized with its picture kept when the scale changes. */
 static GpuImg *rt_sync(Surface *s)
@@ -3802,7 +3808,7 @@ static void tex_mean(const Surface *s, float *out)
    water's colour pass, its texture the sky's) is drawn now without its texture's colour (pc's
    shadow.w bit 16) and recorded to be drawn again after the view with what rays meet */
 static void refl_gather(const D3DState *st, const TnlConst *k, const void *raw, int nv, PushDraw *pc, uint32_t sbf,
-                        uint32_t dbf, int blend, int zwrite, int ztest, GpuImg *z, int water, GpuImg *t0, const int *sc,
+                        uint32_t dbf, int blend, int zwrite, int ztest, GpuImg *z, float bias, int water, GpuImg *t0, const int *sc,
                         uint32_t cull, VkBuffer vbuf, VkBuffer ibuf, VkDeviceSize voff, VkDeviceSize ioff,
                         VkDeviceAddress vaddr, VkDeviceAddress iaddr, uint32_t nidx, uint32_t first, int32_t vbase)
 {
@@ -3894,7 +3900,7 @@ static void refl_gather(const D3DState *st, const TnlConst *k, const void *raw, 
     d->ztest = ztest;
     d->cull = cull == 2 ? VK_CULL_MODE_FRONT_BIT : cull == 3 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
     d->zf = (VkCompareOp)(r[RS_ZFUNC] >= 1 && r[RS_ZFUNC] <= 8 ? r[RS_ZFUNC] - 1 : VK_COMPARE_OP_LESS_OR_EQUAL);
-    d->bias = ztest ? zbias_units(z, r[RS_ZBIAS]) : 0;
+    d->bias = bias;
     d->zfmt = z ? z->format : VK_FORMAT_UNDEFINED;
 }
 
@@ -4087,9 +4093,13 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
         if (place != 2)
             bg_phase = 0;
     }
-    if (place == 1)
-        half *= ws_aspect / (4.0f / 3.0f);
-    else if (place == 2) {
+    int projected_view = place == 1 && ws_projected_view_depth > 0 && vw < (float)c->lw;
+    if (place == 1) {
+        float widen = ws_aspect / (4.0f / 3.0f);
+        half *= widen;
+        if (projected_view)
+            mid += (vx + vw * 0.5f - (float)c->lw * 0.5f) * c->sy * (widen - 1.0f);
+    } else if (place == 2) {
         mid = (vx + vw / 2.0f) * c->sx;
         half = vw * c->sx / 2.0f;
         hp = 0.5f * c->sx;
@@ -4169,7 +4179,8 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
        position from the widened view. Menus, including the pause menu, keep their layout. */
     static float vshift[4096];    /* (name labels: each name's own shift, by vertex) */
     int by_vertex = 0;
-    if (!k && c->ox > 0.5f && place != 2 && ws_race_depth > 0 && ws_menu_depth == 0 && (ws_hud_depth > 0 || place == 0)) {
+    if (!k && !projected_view && c->ox > 0.5f && place != 2 && ws_race_depth > 0 && ws_menu_depth == 0 &&
+        (ws_hud_depth > 0 || place == 0)) {
         float x0 = 1e9f, x1 = -1e9f, k = place == 1 ? ws_aspect / (4.0f / 3.0f) : 1.0f, vc = vx + vw / 2.0f;
         for (int i = 0; i < nv; i++) {
             float x = v[i].x;
@@ -4381,6 +4392,13 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
     uint32_t cull = r[RS_CULLMODE];
     int ztest = z && r[RS_ZENABLE];
     int zwrite = ztest && r[RS_ZWRITEENABLE];
+    float bias = ztest ? zbias_units(z, r[RS_ZBIAS]) : 0;
+    /* Coplanar model environment pass: no bias (the same mesh redrawn lands on its own depth, which LEQUAL
+       takes; issue #21: one unit still let a hidden seat's shine through a door on D24) */
+    if (k && topo == 0 && !far_bind && !inst_bind && ztest && !zwrite &&
+        blend && sbf == 5 && dbf == 2 && r[RS_ZFUNC] == 4 && r[RS_ZBIAS] == 1 &&
+        (!r_mrt || sv.cls == VK_SH_OBJECT || sv.cls == VK_SH_PARTS))
+        bias = 0.0f;
     int geo_write = zwrite;           /* attachment 2: written by the depth-writing draws (or marked) */
     if (r_mrt) {
         double t_sh = st_print ? wall_ms() : 0;
@@ -4547,7 +4565,7 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
             s->tris += nidx / 3;
         }
         if (sv.v.refl && k && !far_bind && !inst_bind && topo == 0)
-            refl_gather(st, k, raw, nv, &pc, sbf, dbf, blend, zwrite, ztest, z, water, t0, sc, cull, vbuf, ibuf, voff, ioff,
+            refl_gather(st, k, raw, nv, &pc, sbf, dbf, blend, zwrite, ztest, z, bias, water, t0, sc, cull, vbuf, ibuf, voff, ioff,
                         vaddr, iaddr, nidx, first, vbase);
         if (st_print)
             st_rt_draw_ms += wall_ms() - t_sh;
@@ -4622,7 +4640,7 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
                 ztest, zwrite, zf, nv, pretransformed, k != NULL, (pc.flags[0] >> 12 & 1) ? pc.inst[0] : 0);
     }
     set_state(c, sc, cull == 2 ? VK_CULL_MODE_FRONT_BIT : cull == 3 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE, ztest,
-              zwrite, (VkCompareOp)zf, ztest ? zbias_units(z, r[RS_ZBIAS]) : 0);
+              zwrite, (VkCompareOp)zf, bias);
 #if defined(PORT_D3D7_STENCIL)
     memset(st_stencil, 0, sizeof st_stencil);
 #endif
@@ -7987,6 +8005,10 @@ static void clear_rects(GpuImg *c, int n, const int *rects, const VkClearAttachm
             fx1 = (float)c->w;
         } else if (c->ox > 0 && clear_widened) {
             float mid = ui_x(c, (float)(q[0] + q[2]) / 2.0f), half = (float)(q[2] - q[0]) * c->sy * wide / 2.0f;
+            /* a projected view's clear goes where draw_impl put its draws (the in-car mirrors' depth clear,
+               issue #20: its picture kept the reflected world's depth outside the old place) */
+            if (ws_projected_view_depth > 0 && q[2] - q[0] < (int)c->lw)
+                mid += ((float)(q[0] + q[2]) * 0.5f - (float)c->lw * 0.5f) * c->sy * (wide - 1.0f);
             fx0 = mid - half;
             fx1 = mid + half;
         } else {

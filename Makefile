@@ -16,6 +16,14 @@ SEEDS ?= 200
 selftest:
 	PYTHON=$(PY) $(PY) tests/selftest/run.py --seeds $(SEEDS)
 
+# the translator's data/code rules on hand-made bytes
+translatortest:
+	$(PY) tests/translator/test_discover.py
+
+# vk9's shader model 2 compiler on hand-written bytecode (gcc, spirv-val)
+vk9sm2test:
+	tests/vk9/sm2/run.sh
+
 # the whole chain with no game files: ZIG=<zig> SDL3=<SDL3 build> (tests/stubgame/run.sh)
 stubtest:
 	PYTHON=$(PY) tests/stubgame/run.sh
@@ -36,4 +44,4 @@ argc:
 clean:
 	rm -rf build
 
-.PHONY: selftest stubtest forms padtest pacingtest argc clean
+.PHONY: selftest translatortest vk9sm2test stubtest forms padtest pacingtest argc clean
