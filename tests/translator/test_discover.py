@@ -50,7 +50,7 @@ def check(name, got, want):
     global fails
     ok = got == want
     fails += not ok
-    print('%-58s %s' % (name, 'ok' if ok else 'WRONG (data_at %r, want %r)' % (got, want)))
+    print('%-58s %s' % (name, 'ok' if ok else 'WRONG (got %r, want %r)' % (got, want)))
 
 
 F = BASE + 0x800                     # a function the calls go to
@@ -81,5 +81,35 @@ check('push esi; push 978h; call (out of the code section)',
 check('"Vhx\\t" decoding into a jump first', data(b'\x56\x68\x78\x09\x00\x00\xeb\x00\xc3'), True)
 # two register pushes were already code (62d538b), unchanged
 check('push ebx; push esi; push edi; push 0 ("SVWj")', data(b'SVWj\x00' + call_to(BASE + 6, F) + b'\xc3'), False)
+
+
+# ---- eh._gs_stub_start: a /GS function's exception handler stub, from its `mov eax, FuncInfo`
+import eh        # noqa: E402
+
+CHECK = BASE + 0x900                 # __security_check_cookie
+
+
+def gs(code, target=CHECK, second=None):
+    """The stub's start in code (offset), its `mov eax` right after code; CALL / CALL2: calls to the check"""
+    code = code.replace(b'CALL2', call_to(BASE + 0x40 + code.index(b'CALL2'), second or target)) if b'CALL2' in code else code
+    code = code.replace(b'CALL!', call_to(BASE + 0x40 + code.index(b'CALL!'), target))
+    r = eh._gs_stub_start(Img(b'\xcc' * 0x40 + code + b'\xb8\x00\x20\x00\x10\xe9\x00\x00\x00\x00'), BASE + 0x40 + len(code))
+    return r and r - BASE - 0x40
+
+
+edx, lea, chk = b'\x8b\x54\x24\x08', b'\x8d\x42\x0c', b'\x8b\x4a\xe8\x33\xc8CALL!'
+chk2 = b'\x8b\x4a\xfc\x33\xc8CALL2'
+check('/GS stub, one cookie', gs(edx + lea + chk), 0)
+check('/GS stub, lea eax, [edx]', gs(edx + b'\x8d\x02' + chk), 0)
+check('/GS stub, 32-bit offsets', gs(edx + b'\x8d\x82\x00\xff\xff\xff\x8b\x8a\xf0\xfe\xff\xff\x33\xc8CALL!'), 0)
+check('/GS stub, xor ecx, eax as 31 C1', gs(edx + lea + b'\x8b\x4a\xe8\x31\xc1CALL!'), 0)
+check('/GS stub, two cookies', gs(edx + lea + chk + chk2), 0)
+check('/GS stub, two cookies, add eax between', gs(edx + lea + chk + b'\x83\xc0\x10' + chk2), 0)
+check('/GS stub behind other code', gs(b'\x33\xc0\xc3' + edx + lea + chk), 3)
+check('plain stub', gs(b'\x33\xc0\xc3\xcc\xcc' + b'\x90' * 16 + b'CALL!'), None)
+check('code before a plain stub: mov edx, [esp+8]; mov ecx, edx; call', gs(b'\x90' * 12 + edx + b'\x8b\xcaCALL!'), None)
+check('... mov edx, [esp+8]; lea; xor; add; call', gs(b'\x90' * 8 + edx + lea + b'\x33\xc8\x83\xc0\x04CALL!'), None)
+check('two calls to different functions', gs(edx + lea + chk + chk2, second=BASE + 0xa00), None)
+check('a call out of the code section', gs(edx + lea + chk, target=BASE + 0x100000), None)
 print('%d wrong' % fails)
 sys.exit(1 if fails else 0)

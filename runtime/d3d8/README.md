@@ -39,6 +39,10 @@ bridge (`runtime/d3d9`) for Direct3D 8, made from the D3D8 ports' own copies.
 | `PORT_D3D8_RENDERER "vulkan"` | Option `renderer`'s default (`"dxvk"` unless set) |
 | `PORT_D3D8_MODES_FILTER 1` | Only the modes of option `resolution`'s size (a game that picks its mode from the list in a dialog the port never shows) |
 
+A port that plays at another size than the game asks for (widescreen at the screen's size) defines
+`void port_d3d8_backbuffer(UINT *w, UINT *h)`: called for CreateDevice, Reset and additional swap chains
+when both sizes are set; the size it leaves is used and written back to the game's parameters.
+
 ## Options (options.txt, `--option`)
 
 `vsync` (on), `gamma_flashes` (on: the game's gamma ramps in a window), `anisotropic` (off | 2 | 4 |

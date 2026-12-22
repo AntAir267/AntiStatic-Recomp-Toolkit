@@ -158,6 +158,7 @@ __attribute__((noinline)) void __cdecl eh_throw1(DWORD code) { eh_throw2(code); 
 unsigned __cdecl eh_cxx(void);
 unsigned __cdecl eh_seh4(void);
 unsigned __cdecl eh_cxx3(void);
+unsigned __cdecl eh_cxx3_gs(void);
 __asm__(".intel_syntax noprefix\n"
         ".text\n"
         ".globl _eh_cxx\n_eh_cxx:\n"
@@ -196,6 +197,20 @@ __asm__(".intel_syntax noprefix\n"
         "  call _eh_epilog3\n  ret\n"
         "_eh_cxx3_catch:\n  mov eax, offset _eh_cxx3_cont\n  ret\n  int3\n  int3\n"
         "_eh_cxx3_stub:\n  mov eax, offset _eh_cxx3_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
+        /* eh_cxx3_gs: the same in a /GS function, whose stub checks the frame's security cookie before
+           its `mov eax, FuncInfo`: the prologue registers the stub's start, not that mov */
+        ".globl _eh_cxx3_gs\n_eh_cxx3_gs:\n"
+        "  push 8\n  mov eax, offset _eh_cxx3_gs_stub\n  call _eh_prolog3\n"
+        "  mov dword ptr [ebp-4], 0\n  mov dword ptr [ebp-0x14], 0x71\n"
+        "  push 0xe06d7363\n  call _eh_throw1\n  add esp, 4\n  mov dword ptr [ebp-0x14], 0\n"
+        "_eh_cxx3_gs_cont:\n"
+        "  mov dword ptr [ebp-4], -1\n  mov eax, dword ptr [ebp-0x14]\n  add eax, 0x4000\n"
+        "  call _eh_epilog3\n  ret\n"
+        "_eh_cxx3_gs_catch:\n  mov eax, offset _eh_cxx3_gs_cont\n  ret\n  int3\n  int3\n"
+        "_eh_cxx3_gs_stub:\n  mov edx, dword ptr [esp+8]\n  lea eax, [edx+0xc]\n  mov ecx, dword ptr [edx-0x18]\n"
+        "  xor ecx, eax\n  call _eh_check_cookie\n"
+        "  mov eax, offset _eh_cxx3_gs_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
+        "_eh_check_cookie:\n  cmp ecx, 0x5a5a1234\n  jne 4f\n  ret\n4:\n  xor eax, eax\n  mov dword ptr [eax], eax\n  ret\n"
         "_eh_prolog3:\n"
         "  push eax\n  push dword ptr fs:[0]\n  mov eax, dword ptr [esp+0xc]\n  mov dword ptr [esp+0xc], ebp\n"
         "  lea ebp, [esp+0xc]\n  sub esp, eax\n  push ebx\n  push esi\n  push edi\n"
@@ -232,6 +247,9 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_cxx3_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_cxx3_tryblocks, 0, 0, 0, 0\n"
         "_eh_cxx3_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxx3_handlers\n"
         "_eh_cxx3_handlers:\n  .long 0, 0, 0, _eh_cxx3_catch\n"
+        "_eh_cxx3_gs_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_cxx3_gs_tryblocks, 0, 0, 0, 0\n"
+        "_eh_cxx3_gs_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxx3_gs_handlers\n"
+        "_eh_cxx3_gs_handlers:\n  .long 0, 0, 0, _eh_cxx3_gs_catch\n"
         "_eh_seh4_table:\n  .long -2, 0, -0x24, 0\n  .long -2, _eh_seh4_filter, _eh_seh4_except\n"
         ".text\n.att_syntax\n"
         ".section .drectve\n.ascii \" -export:eh_cxx_handler -export:eh_throw1\"\n.text\n");
@@ -499,6 +517,7 @@ void __stdcall start(void)
     line("eh_cxx_catch_resumes", eh_cxx());
     line("eh_seh4_except_resumes", eh_seh4());
     line("eh_cxx3_catch_resumes", eh_cxx3());
+    line("eh_cxx3_gs_catch_resumes", eh_cxx3_gs());
     line("eh_after_throw", eh_after_throw);
     sound_test();
     miles_test();

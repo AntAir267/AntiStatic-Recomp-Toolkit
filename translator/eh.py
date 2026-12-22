@@ -3,7 +3,8 @@ the program image: where execution resumes after a handler, and the handler piec
 runtime calls as functions.
 
 C++ (FuncInfo, magic 0x19930520): each function with try blocks registers an __ehhandler stub
-`mov eax, FuncInfo; jmp __CxxFrameHandler`. FuncInfo {magic, maxState, pUnwindMap, nTryBlocks,
+`mov eax, FuncInfo; jmp __CxxFrameHandler` (after a check of the security cookies in a /GS
+function: _gs_stub_start). FuncInfo {magic, maxState, pUnwindMap, nTryBlocks,
 pTryBlockMap, ...}; UnwindMap entries {toState, action} (action: a destructor funclet, called);
 TryBlockMap entries {tryLow, tryHigh, catchHigh, nCatches, pHandlerArray}; HandlerType
 {adjectives, pType, dispCatchObj, addressOfHandler} (the catch funclet, called; it returns the
@@ -25,6 +26,7 @@ scan() returns (entries, places, ...): addresses to translate as functions, and 
 registration (the __ehhandler stub or the scope table, which the owning function's prologue
 pushes) the addresses execution may go on at after its handlers (codegen gives the pushing
 functions a resume point, runtime/eh.c jumps there)."""
+import re
 import struct
 from capstone import Cs, CS_ARCH_X86, CS_MODE_32
 
@@ -63,6 +65,35 @@ def _continuations(img, md, start, limit=0x400):
         elif i.mnemonic in ('int3',):
             break
     return out
+
+
+# a /GS __ehhandler stub up to its `mov eax, FuncInfo`: mov edx, [esp+8]; lea eax, [edx +- N]; then once or twice
+# [add eax, N;] mov ecx, [edx +- M]; xor ecx, eax; call __security_check_cookie
+# (xor ecx, eax: 33 C8 from MSVC, 31 C1 from GNU-style assemblers, the stub game's)
+_COOKIE = rb'(?:\x8b\x0a|\x8b\x4a.|\x8b\x8a.{4})(?:\x33\xc8|\x31\xc1)\xe8(.{4})'
+_GS_STUB = re.compile(rb'\x8b\x54\x24\x08(?:\x8d\x02|\x8d\x42.|\x8d\x82.{4})' + _COOKIE +
+                      rb'(?:(?:\x83\xc0.|\x05.{4})?' + _COOKIE + rb')?', re.S)
+_GS_STUB_MAX = 4 + 6 + 13 + 5 + 13
+
+
+def _gs_stub_start(img, a):
+    """The start of the __ehhandler stub whose `mov eax, FuncInfo` is at a, when the function has a
+    /GS cookie (Visual C++ 2005+): the stub checks the frame's cookies first, and that start is
+    what the prologue registers. None for a plain stub, whatever code stands before it. Without
+    it no /GS function got a resume point and a throw one caught stopped the game [verified:
+    Stranglehold's modules, 135 functions in MSVCP80 and one in its program; found by that port;
+    all 968 such stubs in its four modules have one of these shapes]."""
+    for back in range(_GS_STUB_MAX, 14, -1):
+        if not img.in_text(a - back):
+            continue
+        m = _GS_STUB.fullmatch(img.bytes(a - back, back))
+        if m is None:
+            continue
+        calls = {(a - back + m.end(g) + struct.unpack('<i', m.group(g))[0]) & 0xffffffff
+                 for g in (1, 2) if m.group(g)}
+        if len(calls) == 1 and img.in_text(calls.pop()):    # (both checks call the one function)
+            return a - back
+    return None
 
 
 def handler_addresses(img, name):
@@ -129,6 +160,9 @@ def scan(img, cxx_handlers=None, seh_handlers=None, seh_prologs=()):
                 tgt = struct.unpack_from('<I', code, k + 7)[0]
             if tgt in cxx_handlers and _u32(img, fi) in FUNCINFO_MAGICS:
                 funcinfos.setdefault(fi, set()).add(lo + k)
+                gs = _gs_stub_start(img, lo + k)
+                if gs is not None:
+                    funcinfos[fi].add(gs)
             k = code.find(b'\xb8', k + 1)
         # SEH3 prologue: 6A FF 68 <scopetable> 68 <handler> 64 A1 00 00 00 00
         k = code.find(b'\x6a\xff\x68')

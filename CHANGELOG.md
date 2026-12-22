@@ -3,6 +3,24 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.67 (2026-12-21)
+
+- **C++ catches in /GS functions resume** (translator/eh.py, found and fixed by the Stranglehold port): in a
+  Visual C++ 2005+ function with a security cookie, the exception handler stub checks the cookie before its
+  `mov eax, FuncInfo`. The prologue registers the stub's start, but the resume places were kept under the
+  address of that `mov`, so the function got none and a throw it caught stopped the game ("nonlocal jump
+  ... which no live function holds"). v0.2.63's `__EH_prolog3` fix missed these too. In Stranglehold's modules:
+  135 functions in MSVCP80 and one in its program. Checked there on the real MSVCP80:
+  a throw inside `ostream << int` is caught and the game goes on; without the fix the same test stops it. The
+  stub game's new `eh_cxx3_gs` checks it too. A statically linked C runtime's handlers still have to be named
+  in the build config (`CXX_FRAME_HANDLERS`, `SEH_HANDLERS`).
+- **`port_d3d8_backbuffer(UINT *w, UINT *h)`** (runtime/d3d8/d3d8.c, weak): a port may play at another back
+  buffer size than the game asks for (LEGO Island Xtreme Stunts' widescreen). The game reads the size back.
+
+Moving to v0.2.67: **regenerate** if any translated module was built with Visual C++ 2005 or later (MSVCP80
+and MSVCP90 among them); others translate the same. No baselines to re-record: a function that gains a
+resume point runs as before until it catches something.
+
 ## v0.2.66 (2026-12-21)
 
 From the Vampire: The Masquerade - Bloodlines port (its first translation and builds, 2026-12-16):
