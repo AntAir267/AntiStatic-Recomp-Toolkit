@@ -3,6 +3,20 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.69 (2026-12-22)
+
+- **Games on the Direct3D 7 renderer start on systems whose Vulkan loader is older than 1.3** (runtime/d3d7/vk.c;
+  found by AntTools' release packager on a clean Ubuntu 20.04 with Hard Truck 2): the renderer was linked to
+  Vulkan 1.3's functions, which an older loader doesn't have, so the game ended at once with "undefined symbol:
+  vkCmdEndRendering", whatever its driver could do. It fetches every function by name now, as runtime/vk9 does.
+  **Builds people already have are affected:** 1NSANE, Test Drive 6 and any other game on this renderer, on
+  older distributions with a newer graphics driver.
+- **A driver too old is said plainly:** the log names each device passed over and its Vulkan version, and a
+  player is told once in a message box what the game needs and what was found. Test runs only log it.
+
+Moving to v0.2.69: rebuild only. No regenerate, no baselines. `-lvulkan` can go from the port's link line unless its own
+files call Vulkan directly.
+
 ## v0.2.68 (2026-12-21)
 
 - **DXVK patch `shader-cache`: every port that ships DXVK for Linux should rebuild its DXVK with it**

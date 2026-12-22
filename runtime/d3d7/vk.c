@@ -32,6 +32,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
+#define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -43,6 +44,50 @@ __attribute__((weak)) const uint8_t *font_atlas(int *size, uint32_t *gen) { (voi
 #include "win.h"
 #include "options.h"
 #include "widescreen.h"
+
+/* VULKAN'S FUNCTIONS ARE FETCHED, NOT LINKED: a loader older than Vulkan 1.3 (Ubuntu 20.04's) lacks 1.3's names,
+   so a game linked to them did not start at all ("undefined symbol: vkCmdEndRendering"), whatever its driver can
+   do; the driver gives them by name. (Found by the release packager's clean-machine test.) Static: an exported
+   variable named like a Vulkan function takes libvulkan's own place (runtime/vk9/vk.h). A port's own files may still link
+   functions of Vulkan 1.0. */
+#define VKF_GLOBAL(X) \
+    X(CreateInstance) X(EnumerateInstanceExtensionProperties)
+#define VKF_INSTANCE(X) \
+    X(CreateDevice) X(EnumerateDeviceExtensionProperties) X(EnumeratePhysicalDevices) X(GetDeviceProcAddr) \
+    X(GetPhysicalDeviceFeatures) X(GetPhysicalDeviceFeatures2) X(GetPhysicalDeviceFormatProperties) \
+    X(GetPhysicalDeviceMemoryProperties) X(GetPhysicalDeviceProperties) X(GetPhysicalDeviceProperties2) \
+    X(GetPhysicalDeviceQueueFamilyProperties)
+#define VKF_DEVICE(X) \
+    X(AllocateCommandBuffers) X(AllocateDescriptorSets) X(AllocateMemory) X(BeginCommandBuffer) \
+    X(BindBufferMemory) X(BindImageMemory) X(CmdBeginRendering) X(CmdBindDescriptorSets) X(CmdBindIndexBuffer) \
+    X(CmdBindPipeline) X(CmdBindVertexBuffers) X(CmdBlitImage) X(CmdClearAttachments) X(CmdClearColorImage) \
+    X(CmdClearDepthStencilImage) X(CmdCopyBufferToImage) X(CmdCopyImage) X(CmdCopyImageToBuffer) X(CmdDraw) \
+    X(CmdDrawIndexed) X(CmdEndRendering) X(CmdPipelineBarrier2) X(CmdPushConstants) X(CmdResetQueryPool) \
+    X(CmdSetCullMode) X(CmdSetDepthBias) X(CmdSetDepthBiasEnable) X(CmdSetDepthCompareOp) \
+    X(CmdSetDepthTestEnable) X(CmdSetDepthWriteEnable) X(CmdSetFrontFace) X(CmdSetScissor) \
+    X(CmdSetStencilCompareMask) X(CmdSetStencilOp) X(CmdSetStencilReference) X(CmdSetStencilTestEnable) \
+    X(CmdSetStencilWriteMask) X(CmdSetViewport) X(CmdWriteTimestamp) X(CreateBuffer) X(CreateCommandPool) \
+    X(CreateDescriptorPool) X(CreateDescriptorSetLayout) X(CreateFence) X(CreateGraphicsPipelines) \
+    X(CreateImage) X(CreateImageView) X(CreatePipelineCache) X(CreatePipelineLayout) X(CreateQueryPool) \
+    X(CreateSampler) X(CreateSemaphore) X(CreateShaderModule) X(DestroyBuffer) X(DestroyImage) \
+    X(DestroyImageView) X(DestroySemaphore) X(DeviceWaitIdle) X(EndCommandBuffer) X(FreeMemory) \
+    X(GetBufferDeviceAddress) X(GetBufferMemoryRequirements) X(GetDeviceQueue) X(GetImageMemoryRequirements) \
+    X(GetPipelineCacheData) X(GetQueryPoolResults) X(MapMemory) X(QueueSubmit) X(ResetCommandPool) \
+    X(ResetFences) X(UnmapMemory) X(UpdateDescriptorSets) X(WaitForFences)
+/* (with a window only: the instance's, the device's) */
+#define VKF_SURFACE(X) \
+    X(GetPhysicalDeviceSurfaceCapabilitiesKHR) X(GetPhysicalDeviceSurfaceFormatsKHR) \
+    X(GetPhysicalDeviceSurfacePresentModesKHR) X(GetPhysicalDeviceSurfaceSupportKHR)
+#define VKF_SWAPCHAIN(X) \
+    X(AcquireNextImageKHR) X(CreateSwapchainKHR) X(DestroySwapchainKHR) X(GetSwapchainImagesKHR) X(QueuePresentKHR)
+#define X(n) static PFN_vk##n vk##n;
+VKF_GLOBAL(X)
+VKF_INSTANCE(X)
+VKF_DEVICE(X)
+VKF_SURFACE(X)
+VKF_SWAPCHAIN(X)
+#undef X
+
 #include "shaders/draw.vert.spv.h"
 #include "shaders/draw.frag.spv.h"
 #include "shaders/draw.frag.shadow.spv.h"
@@ -2757,6 +2802,68 @@ static int cut_used(uint64_t tiles, const void *raw, int nv, const uint16_t *ix,
 }
 
 /* ------------------------------------------------------------------ init */
+static char too_old[512];                /* the devices passed over, for the message (no_vulkan) */
+static int no_driver;                   /* init stopped for want of a loader, of any driver, or of a device good enough */
+
+/* The loader: SDL's when there is a window, else the system's. 0 and a logged reason if there is none. */
+static PFN_vkGetInstanceProcAddr gipa;
+static int load_loader(void)
+{
+    if (window) {
+        if (!SDL_Vulkan_LoadLibrary(NULL)) {
+            logmsg(LOG_ALWAYS, "Vulkan: SDL cannot load the Vulkan loader: %s", SDL_GetError());
+            return 0;
+        }
+        gipa = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
+    } else {
+#ifdef _WIN32
+        void *lib = dlopen("vulkan-1.dll", RTLD_NOW | RTLD_LOCAL);
+#else
+        void *lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
+        if (!lib) {
+            logmsg(LOG_ALWAYS, "Vulkan: no Vulkan loader (%s)", dlerror());
+            return 0;
+        }
+        gipa = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
+    }
+    const char *missing = gipa ? NULL : "vkGetInstanceProcAddr";
+#define X(n) if (gipa && !(vk##n = (PFN_vk##n)gipa(NULL, "vk" #n))) missing = "vk" #n;
+    VKF_GLOBAL(X)
+#undef X
+    if (missing) logmsg(LOG_ALWAYS, "Vulkan: the loader has no %s", missing);
+    return !missing;
+}
+static int load_instance(void)
+{
+    const char *missing = NULL;
+#define X(n) if (!(vk##n = (PFN_vk##n)gipa(inst, "vk" #n))) missing = "vk" #n;
+    VKF_INSTANCE(X)
+    if (window) { VKF_SURFACE(X) }
+#undef X
+    if (missing) logmsg(LOG_ALWAYS, "Vulkan: the loader has no %s", missing);
+    return !missing;
+}
+static int load_device(void)
+{
+    const char *missing = NULL;
+#define X(n) if (!(vk##n = (PFN_vk##n)vkGetDeviceProcAddr(dev, "vk" #n))) missing = "vk" #n;
+    VKF_DEVICE(X)
+    if (window) { VKF_SWAPCHAIN(X) }
+#undef X
+    if (missing) logmsg(LOG_ALWAYS, "Vulkan: the driver has no %s", missing);
+    return !missing;
+}
+
+/* a device passed over: logged, and kept for the player's message */
+static void passed_over(const VkPhysicalDeviceProperties *p, const char *why)
+{
+    unsigned major = VK_API_VERSION_MAJOR(p->apiVersion), minor = VK_API_VERSION_MINOR(p->apiVersion);
+    logmsg(LOG_ALWAYS, "Vulkan: %s has Vulkan %u.%u: %s", p->deviceName, major, minor, why);
+    size_t at = strlen(too_old);
+    snprintf(too_old + at, sizeof too_old - at, "\n%s: Vulkan %u.%u (%s)", p->deviceName, major, minor, why);
+}
+
 static int pick_device(void)
 {
     uint32_t n = 0;
@@ -2775,12 +2882,16 @@ static int pick_device(void)
         VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                                                 .pNext = &f12};
         VkPhysicalDeviceFeatures2 f = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f13};
-        if (p.apiVersion < VK_API_VERSION_1_3)
+        if (p.apiVersion < VK_API_VERSION_1_3) {
+            passed_over(&p, "too old");
             continue;
+        }
         vkGetPhysicalDeviceFeatures2(list[i], &f);
         if (!f13.dynamicRendering || !f13.synchronization2 || !f12.runtimeDescriptorArray ||
-            !f12.descriptorBindingPartiallyBound || !f12.descriptorBindingSampledImageUpdateAfterBind)
+            !f12.descriptorBindingPartiallyBound || !f12.descriptorBindingSampledImageUpdateAfterBind) {
+            passed_over(&p, "without dynamic rendering, synchronization 2 or descriptor indexing");
             continue;
+        }
         uint32_t nq = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(list[i], &nq, NULL);
         VkQueueFamilyProperties qp[16];
@@ -2795,8 +2906,10 @@ static int pick_device(void)
             if ((qp[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) && pres)
                 q = (int)k;
         }
-        if (q < 0)
+        if (q < 0) {
+            passed_over(&p, "cannot draw to this window");
             continue;
+        }
         int score = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 5
                   : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 4
                   : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU ? 3 : 2;
@@ -3033,6 +3146,7 @@ static int init(void)
         return 0;
     }
     offscreen = !window;
+    if (!load_loader()) { no_driver = 1; return 0; }
     const char *exts[16];
     uint32_t next = 0;
     if (window) {
@@ -3065,14 +3179,17 @@ static int init(void)
     VkResult r = vkCreateInstance(&ici, NULL, &inst);
     if (r != VK_SUCCESS) {
         logmsg(LOG_ALWAYS, "Vulkan: cannot create an instance (%d)", r);
+        no_driver = r == VK_ERROR_INCOMPATIBLE_DRIVER;
         return 0;
     }
+    if (!load_instance()) return 0;
     if (window && !SDL_Vulkan_CreateSurface(window, inst, NULL, &surface)) {
         logmsg(LOG_ALWAYS, "Vulkan: cannot create a window surface: %s", SDL_GetError());
         return 0;
     }
     if (!pick_device()) {
         logmsg(LOG_ALWAYS, "Vulkan: no device with Vulkan 1.3, dynamic rendering and descriptor indexing");
+        no_driver = 1;
         return 0;
     }
     VkPhysicalDeviceProperties props;
@@ -3242,6 +3359,7 @@ static int init(void)
         logmsg(LOG_ALWAYS, "Vulkan: cannot create the device (%d)", r);
         return 0;
     }
+    if (!load_device()) return 0;
     vkGetDeviceQueue(dev, qfam, 0, &queue);
     pcache_open();
     sm_noise_start();
@@ -3506,14 +3624,26 @@ static int init(void)
     return 1;
 }
 
+/* the player is told once, in a window's game (never in a test run) */
+static void no_vulkan(void)
+{
+    if (!no_driver || !window || deterministic || headless || hidden_window) return;
+    char text[960];
+    snprintf(text, sizeof text, "%s needs a graphics driver with Vulkan 1.3, and none was found.%s%s\n\n"
+             "Updating the graphics driver usually solves this.", PORT_TITLE, *too_old ? "\n\nFound:" : "", too_old);
+    host_message_box(PORT_TITLE, text);
+}
+
 int vk_on(void)
 {
     if (!state) {
         state = -1;
         if (init())
             state = 1;
-        else
+        else {
             state = -1;
+            no_vulkan();
+        }
     }
     return state > 0;
 }
