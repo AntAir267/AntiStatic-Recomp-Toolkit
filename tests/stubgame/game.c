@@ -159,6 +159,11 @@ unsigned __cdecl eh_cxx(void);
 unsigned __cdecl eh_seh4(void);
 unsigned __cdecl eh_cxx3(void);
 unsigned __cdecl eh_cxx3_gs(void);
+unsigned __cdecl eh_again(void);
+/* what the C runtime's _UnwindNestedFrames calls (every MSVC one: 1998 to 2005 looked at); its other half is
+   in eh_cxx_handler: the chain's first entry, read before, goes back in front of the catching frame's */
+void __cdecl eh_unwind(void *frame, EXCEPTION_RECORD *rec) { RtlUnwind(frame, 0, rec, 0); }
+static unsigned eh_chain(void) { unsigned v; __asm__ volatile("movl %%fs:0, %0" : "=r"(v)); return v; }
 __asm__(".intel_syntax noprefix\n"
         ".text\n"
         ".globl _eh_cxx\n_eh_cxx:\n"
@@ -176,6 +181,9 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_cxx_stub:\n  mov eax, offset _eh_cxx_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
         ".globl _eh_cxx_handler\n_eh_cxx_handler:\n"
         "  mov ecx, dword ptr [esp+4]\n  test dword ptr [ecx+4], 6\n  jnz 1f\n"
+        "  mov edx, dword ptr [esp+8]\n  cmp dword ptr [edx+8], 1\n  je 1f\n"
+        "  push eax\n  push dword ptr fs:[0]\n  push ecx\n  push edx\n  call _eh_unwind\n  add esp, 8\n"
+        "  pop ecx\n  mov eax, dword ptr fs:[0]\n  mov dword ptr [ecx], eax\n  mov dword ptr fs:[0], ecx\n  pop eax\n"
         "  mov edx, dword ptr [esp+8]\n  push ebp\n  lea ebp, [edx+0xc]\n"
         "  mov eax, dword ptr [eax+16]\n  mov eax, dword ptr [eax+16]\n  mov eax, dword ptr [eax+12]\n"
         "  call eax\n  pop ebp\n  mov edx, dword ptr [esp+8]\n  push edx\n  push eax\n  call _eh_jump_to_cont\n"
@@ -220,6 +228,32 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_epilog3:\n"
         "  mov ecx, dword ptr [ebp-0xc]\n  mov dword ptr fs:[0], ecx\n  pop ecx\n  pop edi\n  pop edi\n"
         "  pop esi\n  pop ebx\n  mov esp, ebp\n  pop ebp\n  push ecx\n  ret\n"
+        /* eh_again: its try block calls eh_inner, whose catch throws a second time (state 1: the handler
+           passes it on, as a frame already in its catch); eh_again's catch takes that one */
+        ".globl _eh_again\n_eh_again:\n"
+        "  push ebp\n  mov ebp, esp\n  push -1\n  .byte 0x68\n  .long _eh_again_stub\n"
+        "  mov eax, dword ptr fs:[0]\n  push eax\n  sub esp, 0xc\n  push ebx\n  push esi\n"
+        "  mov dword ptr [ebp-0x10], esp\n  lea eax, [ebp-0xc]\n  mov dword ptr fs:[0], eax\n"
+        "  mov dword ptr [ebp-4], 0\n  mov dword ptr [ebp-0x14], 0x51\n"
+        "  call _eh_inner\n  mov dword ptr [ebp-0x14], 0\n  jmp _eh_again_cont\n"
+        "_eh_again_cont:\n"
+        "  mov dword ptr [ebp-4], -1\n  mov eax, dword ptr [ebp-0x14]\n  add eax, 0x1000\n"
+        "  mov ecx, dword ptr [ebp-0xc]\n  mov dword ptr fs:[0], ecx\n"
+        "  lea esp, [ebp-0x20]\n  pop esi\n  pop ebx\n  mov esp, ebp\n  pop ebp\n  ret\n"
+        "_eh_again_catch:\n  mov eax, offset _eh_again_cont\n  ret\n  int3\n  int3\n"
+        "_eh_again_stub:\n  mov eax, offset _eh_again_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
+        ".globl _eh_inner\n_eh_inner:\n"
+        "  push ebp\n  mov ebp, esp\n  push -1\n  .byte 0x68\n  .long _eh_inner_stub\n"
+        "  mov eax, dword ptr fs:[0]\n  push eax\n  sub esp, 0xc\n  push ebx\n  push esi\n"
+        "  mov dword ptr [ebp-0x10], esp\n  lea eax, [ebp-0xc]\n  mov dword ptr fs:[0], eax\n"
+        "  mov dword ptr [ebp-4], 0\n  mov dword ptr [ebp-0x14], 0x51\n"
+        "  push 0xe06d7363\n  call _eh_throw1\n  add esp, 4\n  mov dword ptr [ebp-0x14], 0\n  jmp _eh_inner_cont\n"
+        "_eh_inner_cont:\n"
+        "  mov dword ptr [ebp-4], -1\n  mov eax, dword ptr [ebp-0x14]\n  add eax, 0x1000\n"
+        "  mov ecx, dword ptr [ebp-0xc]\n  mov dword ptr fs:[0], ecx\n"
+        "  lea esp, [ebp-0x20]\n  pop esi\n  pop ebx\n  mov esp, ebp\n  pop ebp\n  ret\n"
+        "_eh_inner_catch:\n  mov dword ptr [ebp-4], 1\n  push 0xe06d7363\n  call _eh_throw1\n  add esp, 4\n  mov eax, offset _eh_inner_cont\n  ret\n  int3\n  int3\n"
+        "_eh_inner_stub:\n  mov eax, offset _eh_inner_funcinfo\n  .byte 0xe9\n  .long _eh_cxx_handler - . - 4\n"
         ".globl _eh_seh4\n_eh_seh4:\n"
         "  push ebp\n  mov ebp, esp\n  push -2\n  .byte 0x68\n  .long _eh_seh4_table\n  .byte 0x68\n  .long _eh_seh4_handler\n"
         "  mov eax, dword ptr fs:[0]\n  push eax\n  push esi\n  sub esp, 8\n"
@@ -250,6 +284,12 @@ __asm__(".intel_syntax noprefix\n"
         "_eh_cxx3_gs_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_cxx3_gs_tryblocks, 0, 0, 0, 0\n"
         "_eh_cxx3_gs_tryblocks:\n  .long 0, 0, 1, 1, _eh_cxx3_gs_handlers\n"
         "_eh_cxx3_gs_handlers:\n  .long 0, 0, 0, _eh_cxx3_gs_catch\n"
+        "_eh_again_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_again_tryblocks, 0, 0, 0, 0\n"
+        "_eh_again_tryblocks:\n  .long 0, 0, 1, 1, _eh_again_handlers\n"
+        "_eh_again_handlers:\n  .long 0, 0, 0, _eh_again_catch\n"
+        "_eh_inner_funcinfo:\n  .long 0x19930522, 1, _eh_cxx_unwind, 1, _eh_inner_tryblocks, 0, 0, 0, 0\n"
+        "_eh_inner_tryblocks:\n  .long 0, 0, 1, 1, _eh_inner_handlers\n"
+        "_eh_inner_handlers:\n  .long 0, 0, 0, _eh_inner_catch\n"
         "_eh_seh4_table:\n  .long -2, 0, -0x24, 0\n  .long -2, _eh_seh4_filter, _eh_seh4_except\n"
         ".text\n.att_syntax\n"
         ".section .drectve\n.ascii \" -export:eh_cxx_handler -export:eh_throw1\"\n.text\n");
@@ -514,10 +554,14 @@ void __stdcall start(void)
     put("mix "); put_hex(stub_mix(0x12345678u, 0xcafef00du)); put("\n");
     line("setjmp_imported", setjmp_test(0));
     line("setjmp_own", setjmp_test(1));
+    unsigned chain = eh_chain();
     line("eh_cxx_catch_resumes", eh_cxx());
     line("eh_seh4_except_resumes", eh_seh4());
     line("eh_cxx3_catch_resumes", eh_cxx3());
     line("eh_cxx3_gs_catch_resumes", eh_cxx3_gs());
+    line("eh_chain_kept", eh_chain() == chain);     /* each catch left the handlers' chain as it was */
+    line("eh_throw_in_catch", eh_again());
+    line("eh_chain_kept_again", eh_chain() == chain);
     line("eh_after_throw", eh_after_throw);
     sound_test();
     miles_test();

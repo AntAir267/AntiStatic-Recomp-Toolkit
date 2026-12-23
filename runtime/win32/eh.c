@@ -151,6 +151,24 @@ static void make_record(CPU *c, uint32_t at, uint32_t code, uint32_t flags, uint
     W32(ctx + 0xc4, c->esp);
 }
 
+/* WINDOWS' OWN ENTRY IN THE CHAIN. While an exception's handlers run, the first registration is not the
+   program's: Windows links one of its own, further down the stack. Every MSVC C runtime's catch counts on
+   it (_UnwindNestedFrames, 1998 to 2005 [verified: in about 40 program files of the ports]): it keeps the
+   first entry, has RtlUnwind unlink all in front of the catching frame, links the kept entry before that
+   frame and, at the end (_JumpToContinuation), takes it out. Without Windows' entry, a catch in the
+   function whose registration was the first linked that registration to itself, so the handlers outside it
+   were lost, and an exception that it did not take went round for ever.
+   Its handler has nothing to say (ExceptionContinueSearch), so it is not program code: the walks here pass
+   over it, and an address that is none (below) stops with its number if a program should ever call it. */
+#define DISPATCH_HANDLER 0x7efe0010u
+
+/* a registration's handler, asked (record, frame, context, dispatcher context) */
+static uint32_t ask_handler(CPU *c, uint32_t reg, uint32_t rec, uint32_t ctx, uint32_t disp)
+{
+    uint32_t fn = R32(reg + 4);
+    return fn == DISPATCH_HANDLER ? 1 : guest_call(c, fn, 4, rec, reg, ctx, disp);
+}
+
 static uint32_t raise_exception(CPU *c, uint32_t code, uint32_t flags, uint32_t n, uint32_t args, uint32_t ip);
 API(KERNEL32, RaiseException, 4)
 {
@@ -180,10 +198,18 @@ static uint32_t raise_exception(CPU *c, uint32_t code, uint32_t flags, uint32_t 
     uint32_t at = (c->esp - 0x400) & ~15u, ctx = at + 0x50, disp = at + 0x50 + 0x2cc;
     make_record(c, at, code, flags, n, args, ip);
     c->esp = at - 64;                    /* the handlers run below the record */
-    for (uint32_t reg = R32(c->fs_base); reg != 0xffffffffu && reg; reg = R32(reg)) {
+    uint32_t first = R32(c->fs_base), own = at - 32;         /* (own: above what they push, it stays while a catch runs) */
+    W32(own, first);
+    W32(own + 4, DISPATCH_HANDLER);
+    unsigned asked = 0;
+    for (uint32_t reg = first; reg != 0xffffffffu && reg; reg = R32(reg)) {
+        if (++asked > 1000000)           /* (a ring: that many entries of 8 bytes would be 8 MB of stack) */
+            fatal("exception %08x from %08x: the chain of handlers never ends (at %08x)", code, ip, reg);
+        W32(c->fs_base, own);
         eh_dispatching++;
-        uint32_t r = guest_call(c, R32(reg + 4), 4, at, reg, ctx, disp);
+        uint32_t r = ask_handler(c, reg, at, ctx, disp);
         eh_dispatching--;
+        W32(c->fs_base, first);
         if (r == 0) {                    /* ExceptionContinueExecution */
             if (flags & EXCEPTION_NONCONTINUABLE)
                 fatal("a handler continued a non-continuable exception %08x", code);
@@ -273,7 +299,7 @@ API(KERNEL32, RtlUnwind, 4)
     c->esp = at - 64;
     uint32_t reg = R32(c->fs_base);
     while (reg != 0xffffffffu && reg && reg != target) {
-        guest_call(c, R32(reg + 4), 4, at, reg, ctx, disp);
+        ask_handler(c, reg, at, ctx, disp);
         reg = R32(reg);
         W32(c->fs_base, reg);
     }
@@ -333,7 +359,7 @@ static void longjmp_to(CPU *c, uint32_t b, uint32_t value)
         uint32_t keep = c->esp;
         c->esp = at - 64;
         for (uint32_t r = R32(c->fs_base); r != 0xffffffffu && r && r != reg; r = R32(r)) {
-            guest_call(c, R32(r + 4), 4, at, r, ctx, disp);
+            ask_handler(c, r, at, ctx, disp);
             W32(c->fs_base, R32(r));
         }
         c->esp = keep;

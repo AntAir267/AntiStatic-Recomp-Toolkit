@@ -23,6 +23,9 @@ eh_cxx_catch_resumes 4177
 eh_seh4_except_resumes 8290
 eh_cxx3_catch_resumes 12401
 eh_cxx3_gs_catch_resumes 16497
+eh_chain_kept 1
+eh_throw_in_catch 4177
+eh_chain_kept_again 1
 eh_after_throw 0
 ds_create 1
 ds_buffer 1

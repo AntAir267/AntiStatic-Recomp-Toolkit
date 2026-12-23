@@ -3,6 +3,24 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.70 (2026-12-22)
+
+- **A caught C++ exception no longer loses the handlers outside it** (runtime/win32/eh.c; found by one of the ports).
+  While Windows passes an exception round, the first entry in the program's chain of handlers is one of its own, and
+  the catch code in every Microsoft C runtime relies on that. We had none, so a catch in the function whose handler was
+  first in the chain linked that handler to itself: the handlers outside it were lost, and a later exception that it
+  didn't take went round for ever, with the game frozen and nothing in the log. The entry is there now while handlers
+  run, and a chain that never ends stops the game with a message instead.
+  **Builds people already have are affected:** every version up to v0.2.69, in any game whose own code catches C++
+  exceptions (Ballistics, Enter the Matrix, Hard Truck 2, L.A. Rush, Nitronic Rush, Penguins!, Stranglehold). Games
+  mostly throw when something is wrong, such as a damaged file, so a player may never have met it.
+- **Tests:** the stub game's handler relinks the chain as Microsoft's runtime does, and throws again from inside a catch
+  (it hung before this fix).
+
+Moving to v0.2.70: rebuild only, no regenerate. A test route on which the game catches an exception may show other memory
+hashes (the handler chain's entries now have their right values): look at the first difference before recording
+new baselines. Ports that worked round this themselves can drop that.
+
 ## v0.2.69 (2026-12-22)
 
 - **Games on the Direct3D 7 renderer start on systems whose Vulkan loader is older than 1.3** (runtime/d3d7/vk.c;
