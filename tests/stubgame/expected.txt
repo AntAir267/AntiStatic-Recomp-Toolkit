@@ -17,6 +17,17 @@ tick_moves 1
 qpc_freq_nonzero 1
 maths 6d3fb096
 mix 771ab9a8
+site_hook_replaces 1115
+site_hook_goes_on 2100
+env_unknown 1
+env_get 10
+env_value some value
+env_small 11
+env_wide 1
+env_expand 20
+env_expanded <some value|%NONE%>
+env_vars 2
+env_removed 1
 setjmp_imported 7241
 setjmp_own 1241
 eh_cxx_catch_resumes 4177
@@ -26,8 +37,13 @@ eh_cxx3_gs_catch_resumes 16497
 eh_chain_kept 1
 eh_throw_in_catch 4177
 eh_chain_kept_again 1
+eh_catch_in_filter 8290
+eh_chain_kept_filter 1
 eh_after_throw 0
 ds_create 1
+ds_primary_set 1
+ds_primary_extensible 1
+ds_primary_plain 1
 ds_buffer 1
 ds_lock 1
 ds_status_playing_looping 1
@@ -53,6 +69,7 @@ window_first_shown_is_main 1
 window_hidden_main_handed_over 1
 window_after_destroy 1
 window_shown_after_hidden_main 1
+screen_dcs 5000
 thread_stack_reused 1
 thread_tls_fresh 1
 dup_is_new_handle 1
@@ -63,3 +80,12 @@ cd_drive_type 5
 cd_label STUBCD
 cd_file on the disc
 cd_read_only 1
+slash_module 1
+slash_loadlib 1
+slash_find 1
+timed_waits 1
+move_kept 1
+move_nothing 1
+move_replaced 1
+move_failed 1
+move_copied 1

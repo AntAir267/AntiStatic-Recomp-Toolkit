@@ -114,8 +114,7 @@ static int find_in(const char *dir, const char *base, int deep, char *out, size_
 static void *resolve(void *ctx, char const *name, size_t *len)
 {
     (void)ctx;
-    const char *base = strrchr(name, '\\');
-    base = base ? base + 1 : name;
+    const char *base = path_file_name(name);
     char path[1400];
     int ok = (search_dir[0] && find_in(search_dir, base, 0, path, sizeof path)) ||
              (dm_root[0] && find_in(dm_root, base, 1, path, sizeof path));

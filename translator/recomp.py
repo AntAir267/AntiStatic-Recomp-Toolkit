@@ -318,6 +318,10 @@ def main():
         if va:
             forced.add(va)
     forced |= set(getattr(cfg, 'NORETURN_ADDRS', []))     # (statically linked runtimes: by address)
+    throws = eh.throw_functions(img) - forced
+    if throws:
+        print('_CxxThrowException linked in, never returns: %s' % ', '.join('0x%x' % a for a in sorted(throws)))
+    forced |= throws
     # import stubs (jmp [IAT]) to a function that never returns never return either (the exe's
     # own _CxxThrowException stub: without this, the code after each throw ran on into the next
     # function's body)
@@ -338,10 +342,12 @@ def main():
     # relocations must also look like a function start
     cands = set()
     img.reloc_pointers = set()
+    img.data_pointers = set()               # ... those kept outside code (vtables; VC6's jump tables are in code)
     img.reloc_sites = set(a for m in mods for a in m.fixups)
     for m in mods:
         cands |= code_pointers(img, m)
         img.reloc_pointers |= reloc_code_pointers(img, m)
+        img.data_pointers |= {v for a in m.fixups if not img.in_text(a) for v in (m.u32(a),) if img.in_text(v)}
 
     # exception handling: handler funclets are functions; places a catch / __except goes on at
     # a statically linked C runtime's handlers aren't imports: the build config names them
@@ -437,6 +443,17 @@ def main():
                    getattr(cfg, 'NONLOCAL_JUMPS', []))
     prog.set_tables(getattr(cfg, 'TABLES', []))
     prog.hooks = dict(getattr(cfg, 'HOOKS', {}))
+    # SITE_HOOKS {addr: 'name' or ('name', [addr, ...])}: the port's site_<name>(c) runs before the
+    # instruction at addr, inside its function, with the registers in c. It returns 0 to run the
+    # instruction, or the address to go on at: the next instruction (the one at addr replaced) or
+    # one of the listed addresses (each an instruction of the same function). The flags are not
+    # passed: put a site where they are set again before they are read.
+    prog.site_hooks = {}
+    for va, v in getattr(cfg, 'SITE_HOOKS', {}).items():
+        name, to = (v, []) if isinstance(v, str) else (v[0], list(v[1]))
+        prog.site_hooks[va] = (name, to)
+        if not any(va in f.insns for f in funcs.values()):
+            sys.exit('SITE_HOOKS: %08x (%s) is not an instruction of any translated function' % (va, name))
     prog.eh_places = eh_places
     # setjmp / longjmp: the place after each call of a setjmp is one a longjmp goes on at, kept
     # like a catch's (runtime/win32/eh.c); a translated longjmp's last jump is a nonlocal jump
@@ -456,6 +473,26 @@ def main():
     prog.inline = dict(getattr(cfg, 'INLINE', {}))
     prog.set_consts(getattr(cfg, 'CONSTS', {}))
     prog.icall_fpu = dict(getattr(cfg, 'ICALL_FPU', {}))
+    # the functions each global function pointer the program calls through can hold: what the image
+    # starts it with and every constant stored to it (for the x87 effect of those calls, codegen.py)
+    def absolute(op):
+        return op[6] if op[0] == 'm' and op[3] is None and op[4] is None else None
+    for f in funcs.values():
+        for i in f.insns.values():
+            if i.mn == 'call' and i.ops and absolute(i.ops[0]) and not prog.iat_name(absolute(i.ops[0])):
+                prog.ptr_targets.setdefault(absolute(i.ops[0]), set())
+    for p, t in prog.ptr_targets.items():
+        try:
+            v = img.u32(p)
+        except Exception:                   # (past the file's data: starts as 0)
+            continue
+        if v in funcs:
+            t.add(v)
+    for f in funcs.values():
+        for i in f.insns.values():
+            if i.mn == 'mov' and len(i.ops) == 2 and absolute(i.ops[0]) in prog.ptr_targets and i.ops[1][0] == 'i' \
+                    and i.ops[1][1] in funcs:
+                prog.ptr_targets[absolute(i.ops[0])].add(i.ops[1][1])
     tf = getattr(cfg, 'FPU_TRIG_FOLLOW', False)
     prog.trig_follow = True if tf is True else set(tf or ())
     # (one instruction, or a list of them sharing one runtime-set operand address)
@@ -546,6 +583,8 @@ def main():
         for a, h in sorted(prog.hooks.items()):
             fh.write('extern int (*hook_%s)(CPU *c);   /* at %08x; returns 1 if it did the call itself */\n' % (h, a))
             fh.write('void %s_orig(CPU *c);\n' % prog.fname(a))
+        for a, (h, _) in sorted(prog.site_hooks.items()):
+            fh.write('uint32_t site_%s(CPU *c);   /* before %08x: 0, or where to go on (SITE_HOOKS) */\n' % (h, a))
         for a, h in sorted(prog.inner_hooks.items()):
             fh.write('extern int (*hook_%s)(CPU *c);   /* at %08x, inside %s_orig (after hook_%s) */\n'
                      % (h, a, prog.fname(a), prog.hooks[a]))

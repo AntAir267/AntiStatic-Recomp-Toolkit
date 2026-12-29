@@ -113,8 +113,11 @@
                                                   too (for a game that lists its devices once; default: keyboard only) */
 /* #define PORT_FILM_SKIP_ANY 1 */            /* any key or controller button skips a film (video_skip_press),
                                                   not only Escape */
+/* #define PORT_PEB 1 */                      /* a process block at TEB+0x30 (a program that reads it itself, as an inlined
+                                                  IsDebuggerPresent does; without one it reads through NULL) */
 /* #define PORT_CURSOR_START_X 0 */           /* where GetCursorPos starts (320, 240 unless set) */
 /* #define PORT_CURSOR_START_Y 0 */
+/* #define PORT_MOUSE_MOVE_AFTER_UP 1 */      /* a WM_MOUSEMOVE after each button-up (a game that sees releases at moves) */
 /* #define PORT_DEFAULT_DISPLAY "fullscreen" */ /* start full screen unless options.txt says display = window */
 /* #define PORT_DEFAULT_SCREEN "internal" */   /* option screen's default: the screen full screen goes to (auto: the
                                                   desktop's choice; primary, internal, or a connector such as DP-1;
@@ -126,6 +129,7 @@
                                                   (1NSANE); default 1 always-present merged joystick, up to 4 */
 /* #define PORT_POLL_CLOCK_TIMERS_ONLY 1 */   /* --test: an empty PeekMessage reads the clock only with a timer (1NSANE) */
 /* #define PORT_KEEP_EXIT_CODE 1 */          /* real runs exit with the game's own code (default 0 for a normal quit) */
+/* #define PORT_HASH_MODULES 1 */             /* --hash includes the translated DLLs' images (their own variables): for a new port */
 /* #define PORT_HASH_STACKS 1 */              /* --hash includes thread stacks, as a port's old runtime did (1NSANE) */
 /* #define PORT_NO_BUILTIN_MODS 1 */          /* no <user>/mods overlays (option "mods"): the port has its own (1NSANE) */
 /* #define PORT_PAD_AXES 6 */                  /* the joysticks the game sees (TDOR3: 4 axes, 8 buttons) */

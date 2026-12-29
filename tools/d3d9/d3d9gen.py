@@ -45,6 +45,8 @@ SPECIAL = {
     'IDirect3DDevice9::SetRenderTarget', 'IDirect3DDevice9::GetRenderTarget',
     'IDirect3DDevice9::SetDepthStencilSurface', 'IDirect3DDevice9::GetDepthStencilSurface',
     'IDirect3DDevice9::SetTexture', 'IDirect3DDevice9::Clear',
+    'IDirect3DDevice9::UpdateSurface', 'IDirect3DDevice9::GetRenderTargetData',
+    'IDirect3DDevice9::StretchRect', 'IDirect3DDevice9::ColorFill',
     'IDirect3DDevice9::CreateVertexShader', 'IDirect3DDevice9::CreatePixelShader',
     'IDirect3DSwapChain9::Present', 'IDirect3DSwapChain9::GetPresentParameters',
     'IDirect3DVertexBuffer9::Lock', 'IDirect3DVertexBuffer9::Unlock',

@@ -491,6 +491,8 @@ typedef struct { float prev[16]; float jit[4]; } MotionConst;     /* shaders/mot
 _Static_assert(sizeof(MotionConst) == 80, "std430 layout");
 static struct {
     int active;                   /* inside the main view */
+    int masked;                   /* this frame drew in-car mirrors: their glass is in the back buffer's depth, where it
+                                     really is, and the scene goes in front of it or behind (taa_copy) */
     int fsr;                      /* ... resolved by FSR 2 (else "colour_precision = high" alone: its colour in 16 bits
                                      at the back buffer's size, no jitter, vectors or masks; copied with the dither) */
     int drawn;                    /* its images are in use (its first draw or clear came) */
@@ -4224,6 +4226,8 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
             bg_phase = 0;
     }
     int projected_view = place == 1 && ws_projected_view_depth > 0 && vw < (float)c->lw;
+    if (ws_projected_view_depth > 0)
+        scn.masked = 1;
     if (place == 1) {
         float widen = ws_aspect / (4.0f / 3.0f);
         half *= widen;
@@ -4676,7 +4680,8 @@ static void draw_impl(const D3DState *st, int prim, const SwVertex *v, int nv, c
             float cov = cut && t0 ? 1.0f - t0->cut_frac : 0.0f;     /* (reflections: a cut-out seen from afar) */
             uint32_t covb;
             memcpy(&covb, &cov, 4);
-            *sg = (ShadowGeom){vaddr, iaddr, tex ? pc.texsmp[0] : -1, pc.texsmp[2], 0.5f, gfl, pc.tnl[0], covb};
+            /* (bits 4-5: the draw's D3DCULL, 1 none, 2 clockwise, 3 counterclockwise: refl.glsl undrawn) */
+            *sg = (ShadowGeom){vaddr, iaddr, tex ? pc.texsmp[0] : -1, pc.texsmp[2], 0.5f, gfl | (cull & 3u) << 4, pc.tnl[0], covb};
             s->geo[g] = (VkAccelerationStructureGeometryKHR){
                 .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
                 .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
@@ -7821,7 +7826,8 @@ typedef struct {
     float uv[4];
     int32_t idx[4];
     float k[4];
-    int32_t q[4];                 /* x: the dither's noise texture (-1: none), y: 1 the source's alpha (else 1) */
+    int32_t q[4];                 /* x: the dither's noise texture (-1: none), y: 1 the source's alpha (else 1),
+                                     z: the scene's depth texture + 1 (0: at depth 1), w: its sampler */
 } PushTaa;
 _Static_assert(sizeof(PushTaa) <= sizeof(PushDraw), "push constant range");
 
@@ -7842,12 +7848,17 @@ static void taa_copy(GpuImg *c, GpuImg *z, GpuImg *src, int mode, int alpha, flo
         vkCmdClearDepthStencilImage(cb, z->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &one, 1, &zr);
     }
 #endif
+    int depth = scn.masked && z && (mode == 0 || mode == 4);
+    if (depth) {
+        end_rendering();
+        barrier(scn.z, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    }
     int same = src->w == c->w && src->h == c->h;
     int dither = mode == 0 && hp_dither && scn.c->format != RT_FORMAT && c->format == RT_FORMAT && noise_sync();
     begin_rendering(c, z);
     c->gpu_newer = 1;
     bind_pipeline(taa_pipeline(z ? z->format : VK_FORMAT_UNDEFINED));
-    VkViewport vp = {0, 0, (float)c->w, (float)c->h, 1, 1};      /* (the triangle at depth 1: LESS_OR_EQUAL) */
+    VkViewport vp = {0, 0, (float)c->w, (float)c->h, depth ? 0 : 1, 1};  /* (the triangle at depth 1: LESS_OR_EQUAL) */
     vkCmdSetViewport(cb, 0, 1, &vp);
     double kx = (double)c->w / scn.c->w, ky = (double)c->h / scn.c->h;
     int x0 = (int)floor(scn.sc[0] * kx), y0 = (int)floor(scn.sc[1] * ky);
@@ -7859,7 +7870,7 @@ static void taa_copy(GpuImg *c, GpuImg *z, GpuImg *src, int mode, int alpha, flo
     VkRect2D r = {{x0, y0}, {(uint32_t)(x1 > x0 ? x1 - x0 : 0), (uint32_t)(y1 > y0 ? y1 - y0 : 0)}};
     vkCmdSetScissor(cb, 0, 1, &r);
     PushTaa p = {{1.0f / (float)c->w, 1.0f / (float)c->h, 0, 0}, {src->slot, same && mode != 4 ? smp_nearest : smp_linear, mode,
-                 scn.c->slot}, {40.0f, same ? sharp : 0.0f, 0, 0}, {dither ? noise_img->slot : -1, alpha, 0, 0}};
+                 scn.c->slot}, {40.0f, same ? sharp : 0.0f, 0, 0}, {dither ? noise_img->slot : -1, alpha, depth ? (int32_t)scn.z->slot + 1 : 0, smp_nearest}};
     vkCmdPushConstants(cb, playout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p, &p);
     vkCmdDraw(cb, 3, 1, 0, 0);
     end_rendering();
@@ -8528,6 +8539,7 @@ void vkr_present(Surface *src, const int *rect)
     frame_begin();
     Frame *f = &fr[fi];
     nframes++;
+    scn.masked = 0;                 /* (the next frame says for itself whether it has mirrors) */
     int dump = dumping && nframes >= dump_from && dump_wanted(nframes);
     GpuImg *g = NULL;
     if (src && !src->dead && src->mem)

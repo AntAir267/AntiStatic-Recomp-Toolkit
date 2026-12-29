@@ -45,12 +45,16 @@ API(KERNEL32, CloseHandle, 1)
 
 /* ------------------------------------------------------------------ process */
 static uint32_t cmdline_a, cmdline_w_env, env_a, module_name;
+uint32_t env_block(int wide);            /* kernel32x.c: the block once the program has set a variable, else 0 */
 
 API(KERNEL32, GetCommandLineA, 0)
 {
     if (!cmdline_a) {
-        char b[600];
-        snprintf(b, sizeof b, "\"%s\\%s\"%s" PORT_CMDLINE_ARGS, virtual_game_root(), port_cmdline_exe(), *PORT_CMDLINE_ARGS ? " " : "");
+        /* <PORT_ENV>_ARGS: more arguments for a test run ("+map sm_pawnshop_1") */
+        const char *more = port_getenv("ARGS");
+        char b[1600];
+        snprintf(b, sizeof b, "\"%s\\%s\"%s" PORT_CMDLINE_ARGS "%s%s", virtual_game_root(), port_cmdline_exe(),
+                 *PORT_CMDLINE_ARGS ? " " : "", more ? " " : "", more ? more : "");
         cmdline_a = gstrdup(b);
     }
     return cmdline_a;
@@ -58,6 +62,8 @@ API(KERNEL32, GetCommandLineA, 0)
 
 API(KERNEL32, GetEnvironmentStrings, 0)
 {
+    uint32_t changed = env_block(0);
+    if (changed) return changed;
     if (!env_a) {
         static const char env[] = "WINDIR=C:\\WINDOWS\0\0";
         env_a = galloc(sizeof env);
@@ -68,6 +74,8 @@ API(KERNEL32, GetEnvironmentStrings, 0)
 
 API(KERNEL32, GetEnvironmentStringsW, 0)
 {
+    uint32_t changed = env_block(1);
+    if (changed) return changed;
     if (!cmdline_w_env) {
         static const char env[] = "WINDIR=C:\\WINDOWS";
         uint32_t n = sizeof env;          /* includes one terminator; add the block's second */
@@ -156,8 +164,7 @@ void loader_add_host_module(const char *file, const HostExport *exports, int n)
     if (nhmods >= 8)
         fatal("too many port-supplied DLLs");
     HostModule *h = &hmods[nhmods];
-    const char *b = strrchr(file, '\\');
-    b = b ? b + 1 : file;
+    const char *b = path_file_name(file);
     snprintf(h->base, sizeof h->base, "%s", b);
     char *dot = strrchr(h->base, '.');
     if (dot && !strcasecmp(dot, ".dll"))
@@ -180,8 +187,7 @@ static const HostModule *host_module_at(uint32_t handle)
 
 static int sysdll_match(const char *n, const char *base)
 {
-    const char *b = strrchr(n, '\\');
-    b = b ? b + 1 : n;
+    const char *b = path_file_name(n);
     size_t k = strlen(base);
     return !strncasecmp(b, base, k) && (!b[k] || !strcasecmp(b + k, ".dll"));
 }

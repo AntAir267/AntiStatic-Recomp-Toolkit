@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "vk.h"
 #include "options.h"
 #include "win.h"
@@ -1164,7 +1165,7 @@ void vk_pipeline_cache_save(void)
     if (!data || vkGetPipelineCacheData(R.dev, R.pcache, &len, data) != VK_SUCCESS) { free(data); return; }
     char path[1200], tmp[1300];
     cache_path(path, sizeof path);
-    snprintf(tmp, sizeof tmp, "%s.new", path);
+    snprintf(tmp, sizeof tmp, "%s.%ld.new", path, (long)getpid());   /* (a name of its own: two copies may run) */
     FILE *f = fopen(tmp, "wb");
     if (f) {
         int ok = fwrite(data, 1, len, f) == len;

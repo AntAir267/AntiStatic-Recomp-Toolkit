@@ -638,9 +638,23 @@ class Discovery:
         """True if the code before a cannot fall into it (a function another one jumps to)."""
         if self.pe.u8(a - 1) == 0xcc or a in self.table_ends:
             return True
+        # VC6 / VC7 pad functions to 16 bytes with nops: ret, nop..., the next function (Vampire:
+        # Bloodlines: 19 functions another one jumps to, known only by a pointer, were turned away)
+        at = a
+        if a % 16 == 0:
+            for _ in range(15):
+                if self.pe.u8(a - 1) != 0x90:
+                    break
+                a -= 1
+        ends = ('ret', 'jmp', 'int3')
+        # ... or a call that never returns (a linked-in exit() has a ret, so nothing says so), when the
+        # program's data points at the next function: a vtable's slot [verified: Vampire: Bloodlines'
+        # gameui.dll 0x1002d610, behind `push 0; call exit` and six nops; found by that port]
+        if a != at and at in getattr(self.pe, 'data_pointers', ()):
+            ends += ('call',)
         for back in range(1, 8):
             i = self.dec.at(a - back)
-            if i is not None and i.next == a and i.mn in ('ret', 'jmp', 'int3'):
+            if i is not None and i.next == a and i.mn in ends:
                 return True
         return False
 

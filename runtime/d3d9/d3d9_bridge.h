@@ -43,6 +43,10 @@ extern ComClass d3d_classes[DK_COUNT];
 void d3d_classes_init(void);
 void msaa_device(void *dev);                 /* d3d9_msaa.c: after CreateDevice / Reset */
 void msaa_reset(void);                       /* before Reset */
+void msaa_present(void);                     /* before Present: PORT_D3D9_MSAA_BACKBUFFER's resolve */
+void msaa_surface_read(void *surf);          /* before the game reads / writes a surface itself: is it the back buffer? */
+void msaa_surface_write(void *surf, const char *what);
+void msaa_screen_space(void *dev, int on);   /* the vertex format set is in screen coordinates, or not */
 uint32_t msaa_render_state(uint32_t state, uint32_t value);   /* MULTISAMPLEANTIALIAS set */
 
 /* ------------------------------------------------------------------ the port's hooks

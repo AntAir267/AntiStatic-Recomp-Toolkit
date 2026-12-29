@@ -206,9 +206,13 @@ int options_save(void)
             fprintf(out, "%s = %s\n", opts[i].key, opts[i].value);
         }
     if (in) fclose(in);
-    int ok = fclose(out) == 0 && rename(tmp, path) == 0;
-    if (!ok)
+    int ok = !ferror(out);              /* (an earlier write's failure: fclose needn't tell again) */
+    if (fclose(out)) ok = 0;
+    if (ok && rename(tmp, path)) ok = 0;
+    if (!ok) {
+        remove(tmp);
         LOG(LOG_ALWAYS, "options: cannot save %s", path);
+    }
     return ok;
 }
 

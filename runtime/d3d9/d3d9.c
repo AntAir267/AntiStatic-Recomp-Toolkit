@@ -285,12 +285,36 @@ HOSTFN(sp_any_AddRef, 1)
     return ((uint32_t (*)(void *))VT(self)[1])(self);
 }
 
+static void *game_device;               /* the program's device, whichever renderer made it (NULL once released) */
+static void *dxvk_device;               /* the device DXVK made (not a port's own renderer's) */
+
 HOSTFN(sp_any_Release, 1)
 {
     void *self = d3d_host(ARG(0));
     Ent *e = ent_of_guest(ARG(0));
     int watched = e && e->watched;       /* (its watcher frees it as the object dies) */
+    /* (a device lives on in its surfaces and textures: the last of those to go takes it along, which only
+       a reference of our own across the call can tell) */
+    static pthread_mutex_t relock = PTHREAD_MUTEX_INITIALIZER;      /* (one release at a time: else another thread's could
+                                                                       free the device before the reference is taken) */
+    pthread_mutex_lock(&relock);
+    void *dev[2] = {game_device, dxvk_device};      /* (two only when a port changed renderer between devices) */
+    if (dev[1] == dev[0]) dev[1] = NULL;
+    for (int i = 0; i < 2; i++) {
+        if (dev[i] == self) dev[i] = NULL;
+        if (dev[i]) ((uint32_t (*)(void *))VT(dev[i])[1])(dev[i]);
+    }
     uint32_t r = ((uint32_t (*)(void *))VT(self)[2])(self);
+    for (int i = 0; i < 2; i++)
+        if (dev[i] && ((uint32_t (*)(void *))VT(dev[i])[2])(dev[i]) == 0) {
+            if (dev[i] == dxvk_device) dxvk_device = NULL;
+            if (dev[i] == game_device) game_device = NULL;
+        }
+    if (r == 0) {                        /* (the device gone: nothing may use it again) */
+        if (self == game_device) game_device = NULL;
+        if (self == dxvk_device) dxvk_device = NULL;
+    }
+    pthread_mutex_unlock(&relock);
     if (r == 0 && e && !watched) {
         pthread_mutex_lock(&dlock);
         ent_free_locked(e);
@@ -325,6 +349,7 @@ HOSTFN(sp_any_GetPrivateData, 4)
 
 /* ------------------------------------------------------------------ present parameters */
 /* the program's D3DPRESENT_PARAMETERS: 14 dwords, hDeviceWindow at +28 */
+int window_client_size(uint32_t hwnd, int *w, int *h);   /* user32.c */
 static uint32_t bb_w, bb_h;              /* the back buffer's size (PORT_D3D9_KEEP_ASPECT) */
 
 static void pp_in(uint32_t g, D3DPRESENT_PARAMETERS *pp, uint32_t focus)
@@ -332,6 +357,13 @@ static void pp_in(uint32_t g, D3DPRESENT_PARAMETERS *pp, uint32_t focus)
     memset(pp, 0, sizeof *pp);
     pp->BackBufferWidth = R32(g);
     pp->BackBufferHeight = R32(g + 4);
+    /* windowed, 0 x 0 is the device window's client area: the program's window, not the host's, which
+       is all DXVK sees (Vampire: Bloodlines drew 800x600 in the corner of a 1400x1050 buffer) */
+    int cw, ch;
+    if (R32(g + 32) && window_client_size(R32(g + 28) ? R32(g + 28) : focus, &cw, &ch)) {
+        if (!pp->BackBufferWidth) pp->BackBufferWidth = (UINT)cw;
+        if (!pp->BackBufferHeight) pp->BackBufferHeight = (UINT)ch;
+    }
     bb_w = pp->BackBufferWidth;
     bb_h = pp->BackBufferHeight;
     pp->BackBufferFormat = (D3DFORMAT)R32(g + 8);
@@ -480,6 +512,7 @@ static uint32_t test_vram_bytes(void)
     return mb < 1 ? 1u << 20 : mb > 4095 ? 4095u << 20 : (uint32_t)mb << 20;
 }
 
+const char *d3d9_aniso_default(void) { return PORT_D3D9_ANISOTROPIC; }     /* (vk9 under this bridge: the same) */
 static int anisotropic_opt(void)
 {
     int an = atoi(option_str("anisotropic", PORT_D3D9_ANISOTROPIC));
@@ -491,7 +524,6 @@ static int anisotropic_opt(void)
    dxvk-live-options.patch; a DXVK without the patch takes them at the next start). From L.A. Rush's
    d3d9.c. Called by options_changed() (options.c) */
 static void (*dxvk_set_aniso)(void *, int32_t), (*dxvk_set_shadow)(void *, int32_t);
-static void *dxvk_device;               /* the device DXVK made (not a port's own renderer's) */
 void d3d9_options(void)
 {
     if (!dxvk_device)
@@ -535,6 +567,14 @@ API(D3D9, Direct3DCreate9, 1)
         snprintf(logdir, sizeof logdir, "%s", user_dir);
         setenv("DXVK_LOG_PATH", logdir, 0);
         setenv("DXVK_STATE_CACHE_PATH", logdir, 0);
+        /* test and hidden runs keep their shaders in their own user folder: DXVK names its cache by the
+           program's file name alone, so runs side by side shared the player's, and damaged it (DXVK without
+           the shader-cache patch; Stranglehold on the player's own PC, 2026-12-21) */
+        if (deterministic || hidden_window) {
+            static char cache[1200];
+            snprintf(cache, sizeof cache, "%s/dxvk-cache", user_dir);
+            setenv("DXVK_SHADER_CACHE_PATH", cache, 0);
+        }
         /* option anisotropic = off | 2 | 4 | 8 | 16 (default PORT_D3D9_ANISOTROPIC, "16"): textures
            stay sharp at a slant; option shadow_filter (above); the port's own settings after them */
         {
@@ -588,6 +628,7 @@ HOSTFN(sp_IDirect3D9_CreateDevice, 7)
     uint32_t r = (uint32_t)create(self, ARG(1), (D3DDEVTYPE)ARG(2), d3d_hwnd(ARG(3)), flags | D3DCREATE_FPU_PRESERVE, &pp, &dev);
     if ((int32_t)r >= 0) msaa_device(dev);
     if ((int32_t)r >= 0 && !alt_renderer) dxvk_device = dev;
+    if ((int32_t)r >= 0) game_device = dev;
     LOG(LOG_ALWAYS, "CreateDevice(adapter %u, type %u, flags %x) -> %08x", ARG(1), ARG(2), flags, r);
     pp_out(ARG(5), &pp);
     if (ARG(6)) W32(ARG(6), (int32_t)r >= 0 ? d3d_wrap_new(DK_IDirect3DDevice9, dev) : 0);
@@ -919,6 +960,42 @@ static void shot_device(void *dev)
    shape is not the window's (a game's 1024 x 768 on a 16:10 screen) is shown centred at the
    window's height or width, the rest black (DXVK clears what the destination rectangle leaves),
    not stretched. At the window's own shape it fills the window as before. */
+static int kept_rect(RECT *r, int ww, int wh)
+{
+    if (ww <= 0 || wh <= 0 || !bb_w || !bb_h)
+        return 0;
+    r->left = r->top = 0; r->right = ww; r->bottom = wh;
+    double wa = (double)ww / wh, ba = (double)bb_w / bb_h;
+    if (fabs(wa - ba) < 0.01 * ba)
+        return 0;
+    if (wa > ba) {                          /* the window is wider: bars at the sides */
+        int w = (int)lround(wh * ba);
+        r->left = (ww - w) / 2; r->right = r->left + w;
+    } else {                                /* taller: bars above and below */
+        int h = (int)lround(ww / ba);
+        r->top = (wh - h) / 2; r->bottom = r->top + h;
+    }
+    return 1;
+}
+
+/* ... and the mouse with it (win.c's port_window_to_game, unless the port has its own): a window pixel in the game's
+   screen, the bars taken off. 0: no picture yet, or stretched. */
+int d3d_window_to_game(float x, float y, float *gx, float *gy)
+{
+    int ww = 0, wh = 0, w = 0, h = 0;
+    RECT r = {0, 0, 0, 0};
+    if (!PORT_D3D9_KEEP_ASPECT)
+        return 0;
+    host_window_pixels(&ww, &wh);
+    host_game_size(&w, &h);
+    kept_rect(&r, ww, wh);
+    if (r.right <= r.left || r.bottom <= r.top || w <= 0 || h <= 0)
+        return 0;
+    *gx = (x - (float)r.left) * (float)w / (float)(r.right - r.left);
+    *gy = (y - (float)r.top) * (float)h / (float)(r.bottom - r.top);
+    return 1;
+}
+
 static const RECT *present_dest(RECT *r)
 {
     if (!PORT_D3D9_KEEP_ASPECT)
@@ -932,24 +1009,13 @@ static const RECT *present_dest(RECT *r)
             lw = ww; lh = wh; lbw = bb_w; lbh = bb_h;
         }
     }
-    if (ww <= 0 || wh <= 0 || !bb_w || !bb_h)
-        return NULL;
-    double wa = (double)ww / wh, ba = (double)bb_w / bb_h;
-    if (fabs(wa - ba) < 0.01 * ba)
-        return NULL;
-    if (wa > ba) {                          /* the window is wider: bars at the sides */
-        int w = (int)lround(wh * ba);
-        r->left = (ww - w) / 2; r->right = r->left + w; r->top = 0; r->bottom = wh;
-    } else {                                /* taller: bars above and below */
-        int h = (int)lround(ww / ba);
-        r->top = (wh - h) / 2; r->bottom = r->top + h; r->left = 0; r->right = ww;
-    }
-    return r;
+    return kept_rect(r, ww, wh) ? r : NULL;
 }
 
 HOSTFN(sp_IDirect3DDevice9_Present, 5)
 {
     void *self = d3d_host(ARG(0));
+    msaa_present();
     shot_device(self);
     RECT dr;
     const RECT *dest = ARG(2) ? (const RECT *)gptr(ARG(2)) : present_dest(&dr);
@@ -957,6 +1023,47 @@ HOSTFN(sp_IDirect3DDevice9_Present, 5)
         self, (const RECT *)gptr(ARG(1)), dest, NULL, (const RGNDATA *)gptr(ARG(4)));
     d3d_present_done();
     return r;
+}
+
+/* A picture (32-bit X8R8G8B8 rows) on the whole back buffer, in its own shape, and presented: a film a
+   port plays itself (Vampire: Bloodlines' Bink logos). 0 when the program has no device yet. The
+   surface is made and let go each time, so the program can Reset or release its device between films. */
+int d3d_present_picture(const void *pixels, int pitch, int w, int h)
+{
+    d3d_lock();
+    void *dev = game_device, *pic = NULL, *back = NULL;
+    D3DSURFACE_DESC bd;
+    D3DLOCKED_RECT lr;
+    int ok = 0;
+    /* (the vtables by slot, as everywhere here: IDirect3DDevice9 17 Present, 18 GetBackBuffer, 34 StretchRect,
+       35 ColorFill, 36 CreateOffscreenPlainSurface; IDirect3DSurface9 2 Release, 12 GetDesc, 13 LockRect,
+       14 UnlockRect) */
+    if (dev && ((HRESULT (*)(void *, UINT, UINT, D3DBACKBUFFER_TYPE, void **))VT(dev)[18])(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back) >= 0 &&
+        ((HRESULT (*)(void *, D3DSURFACE_DESC *))VT(back)[12])(back, &bd) >= 0 &&
+        ((HRESULT (*)(void *, UINT, UINT, D3DFORMAT, D3DPOOL, void **, HANDLE *))VT(dev)[36])(
+            dev, (UINT)w, (UINT)h, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &pic, NULL) >= 0 &&
+        ((HRESULT (*)(void *, D3DLOCKED_RECT *, const RECT *, DWORD))VT(pic)[13])(pic, &lr, NULL, 0) >= 0) {
+        for (int y = 0; y < h; y++)
+            memcpy((char *)lr.pBits + (ptrdiff_t)y * lr.Pitch, (const char *)pixels + (ptrdiff_t)y * pitch, (size_t)w * 4);
+        ((HRESULT (*)(void *))VT(pic)[14])(pic);
+        double k = fmin((double)bd.Width / w, (double)bd.Height / h);
+        int dw = (int)lround(w * k), dh = (int)lround(h * k);
+        RECT d, dr;
+        d.left = ((int)bd.Width - dw) / 2;
+        d.top = ((int)bd.Height - dh) / 2;
+        d.right = d.left + dw;
+        d.bottom = d.top + dh;
+        ((HRESULT (*)(void *, void *, const RECT *, D3DCOLOR))VT(dev)[35])(dev, back, NULL, 0);
+        ok = ((HRESULT (*)(void *, void *, const RECT *, void *, const RECT *, D3DTEXTUREFILTERTYPE))VT(dev)[34])(
+                 dev, pic, NULL, back, &d, D3DTEXF_LINEAR) >= 0;
+        shot_device(dev);
+        ((HRESULT (*)(void *, const RECT *, const RECT *, HWND, const RGNDATA *))VT(dev)[17])(dev, NULL, present_dest(&dr), NULL, NULL);
+        d3d_present_done();
+    }
+    if (pic) ((ULONG (*)(void *))VT(pic)[2])(pic);
+    if (back) ((ULONG (*)(void *))VT(back)[2])(back);
+    d3d_unlock();
+    return ok;
 }
 
 HOSTFN(sp_IDirect3DDevice9_GetNPatchMode, 1)
@@ -1151,6 +1258,7 @@ HOSTFN(sp_IDirect3DDevice9_SetFVF, 2)
 {
     void *self = d3d_host(ARG(0));
     cur_fvf = ARG(1);
+    msaa_screen_space(self, (cur_fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW);
     return (uint32_t)((HRESULT (*)(void *, DWORD))VT(self)[89])(self, (DWORD)ARG(1));
 }
 
@@ -1158,6 +1266,7 @@ HOSTFN(sp_IDirect3DDevice9_SetVertexDeclaration, 2)
 {
     void *self = d3d_host(ARG(0));
     cur_fvf = 0;
+    msaa_screen_space(self, 0);
     return (uint32_t)((HRESULT (*)(void *, void *))VT(self)[87])(self, (void *)d3d_host_or_null(ARG(1)));
 }
 
@@ -1238,6 +1347,7 @@ HOSTFN(sp_IDirect3DDevice9_DrawIndexedPrimitiveUP, 9)
 HOSTFN(sp_IDirect3DSwapChain9_Present, 6)
 {
     void *self = d3d_host(ARG(0));
+    msaa_present();
     int wanted = shot_wanted();
     if (wanted) {   /* (a picture of it: the swap chain's back buffer, read through its device) */
         void *dev = NULL, *bb = NULL;
@@ -1532,6 +1642,8 @@ HOSTFN(sp_IDirect3DSurface9_LockRect, 4)
 {
     void *self = d3d_host(ARG(0));
     D3DSURFACE_DESC d;
+    if (ARG(3) & D3DLOCK_READONLY) msaa_surface_read(self);
+    else msaa_surface_write(self, "the back buffer locked for writing");
     ((HRESULT (*)(void *, D3DSURFACE_DESC *))VT(self)[12])(self, &d);
     return rect_lock(c, self, 0, 13, &d, ARG(1), ARG(2), ARG(3), surf_lock);
 }

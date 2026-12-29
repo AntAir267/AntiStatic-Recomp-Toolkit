@@ -25,6 +25,7 @@
 #include "funcs_weak.h"
 #endif
 #include "image.h"
+#include "regtable.h"
 
 void rewrite_install(void);         /* the rewrites (DECOMP), then the stack fixes (STACKFIX) */
 int decomp_enabled(uint32_t fn);    /* not switched off by option decomp or <PORT_ENV>_DECOMP_OFF */
@@ -33,8 +34,9 @@ int decomp_enabled(uint32_t fn);    /* not switched off by option decomp or <POR
    address, the arguments above it, ecx the object for a method) and returns 1 after doing the
    whole call, decomp_ret included. */
 typedef struct { uint32_t addr; int (**hook)(CPU *); int (*fn)(CPU *); } DecompEntry;
+REGTABLE_DECLARE(DecompEntry, decomp_table);
 #define DECOMP(a, f) \
-    static const DecompEntry decomp_entry_##a __attribute__((used, section("decomp_table"), aligned(8))) = \
+    static const DecompEntry decomp_entry_##a REGTABLE(decomp_table, ".rwdc") = \
         {0x##a, &hook_dc_##a, f}
 /* (a forked check takes one out of its chain: every place in it that holds fn; fncheck.c) */
 int rewrite_switch_off(const DecompEntry *d, int (*fn)(CPU *));
@@ -43,7 +45,7 @@ int rewrite_switch_off(const DecompEntry *d, int (*fn)(CPU *));
    hook (HOOKS {addr: 'sf_<addr>'}, no REWRITES line; STACKFIX chains in front of it) [from a
    port where three files had their own copy] */
 #define DECOMP_SF(a, f) \
-    static const DecompEntry decomp_entry_##a __attribute__((used, section("decomp_table"), aligned(8))) = \
+    static const DecompEntry decomp_entry_##a REGTABLE(decomp_table, ".rwdc") = \
         {0x##a, &hook_sf_##a, f}
 /* (DECOMP and DECOMP_SF both name their entry decomp_entry_<addr>: `nm` on a rewrite's object lists
    what it registers, which is how a port counts its rewrites against the REWRITES list) */
@@ -219,5 +221,5 @@ void stackfix_clear(CPU *c, uint32_t size);
 #define STACKFIX(a, size, hookvar) \
     static int (*sf_inner_##a)(CPU *); \
     static int sf_fix_##a(CPU *c) { stackfix_clear(c, size); return sf_inner_##a ? sf_inner_##a(c) : 0; } \
-    static const StackFixEntry stackfix_entry_##a __attribute__((used, section("stackfix_table"), aligned(8))) = \
+    static const StackFixEntry stackfix_entry_##a REGTABLE(stackfix_table, ".rwsf") = \
         {#a, &hookvar, &sf_inner_##a, sf_fix_##a}

@@ -151,8 +151,7 @@ static void *resolve(void *ctx, char const *name, size_t *len)
         *len = blobs[i].len;
         return b;
     }
-    const char *base = strrchr(name, '\\');
-    base = base ? base + 1 : name;
+    const char *base = path_file_name(name);
     char path[1400], music[1200];
     snprintf(music, sizeof music, "%s/music", cd_root);
     if ((fo && find_in(fo->dir, base, path, sizeof path)) || find_in(music, base, path, sizeof path))

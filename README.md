@@ -28,9 +28,9 @@ AntiStatic is not related to the 2019 game *Antistatic*.
 
 No game files, no generated C, no game shaders or other extracted assets. The generated C is the
 game's code in another form, so it is never shared. A port built with the toolkit translates
-the player's own, legally owned copy on the player's own machine. `tools/audit_public.py` checks
-the tree (and its git history) for program files, game assets and generated C before anything is
-published.
+the player's own, legally owned copy on the player's own machine. Before anything is published, the
+maintainer's publishing check (shared by all the maintainer's toolkits) looks through the tree and
+its git history for program files, game assets and generated C.
 
 ## Quick start: the stub game
 
@@ -106,7 +106,6 @@ Then follow [docs/GUIDE.md](docs/GUIDE.md) from there to a native port.
 | `tools/coverage/` | How much of a program discovery found, scored against a PDB, a linker map or another tool's function list. |
 | `tools/d3d9/` | DXVK build script and Direct3D 9 code generators. |
 | `tools/win/` | Wrappers that use Zig to build the Windows programs. |
-| `tools/audit_public.py` | The publishing check described above. |
 | `tests/` | The self-test, the stub game, controller and frame-pacing tests, the file-mask test. |
 | `third_party/` | DXVK patches, GothicKit's DirectMusic, stb_vorbis. |
 | `docs/` | The guides listed below. |
@@ -127,6 +126,13 @@ Then follow [docs/GUIDE.md](docs/GUIDE.md) from there to a native port.
 
 Versions are git tags (`v0.1.0`, ...). A port pins one version, usually as a git submodule, and
 moves up when it chooses to, then runs its own checks again.
+
+From v0.2.71 AntiStatic has a submodule of its own, [AntTools](https://github.com/AntAir267/AntTools)
+(controllers), so fetch both, in a port's clone or this one:
+
+    git submodule update --init --recursive
+
+Without it the build stops at `ant_pad.c` or `ant_pad.h`: "No such file or directory".
 
 ## Ports built on it
 
@@ -153,6 +159,8 @@ The toolkit grew out of those ports. It borrows from other projects, each credit
   [TinySoundFont](https://github.com/schellingb/TinySoundFont) (MIT), in `third_party/dmusic`.
 - [stb_vorbis](https://github.com/nothings/stb) by Sean Barrett (public domain or MIT), in
   `third_party/stb_vorbis`.
+- Oddtom (public domain): found two faults of the Windows builds, and the cure for a function that goes on after a caught
+  exception (`runtime/cpu/cpu.h`).
 - [Unicorn](https://www.unicorn-engine.org/) and [Capstone](https://www.capstone-engine.org/),
   used by the tests and the translator (not included).
 

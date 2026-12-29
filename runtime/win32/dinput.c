@@ -2831,7 +2831,8 @@ static void script_load(void)
 
 /* MOUSE="frame:x:y,frame:L,...": the scripted mouse for automated tests: moved to a point
    of the game's back buffer (window messages, as the host's mouse) and clicks (L, R: held 3
-   frames), for menus that follow the window's mouse messages. */
+   frames), for menus that follow the window's mouse messages, and as raw input (the move from
+   where the cursor was) for a game that asked for it. */
 typedef struct { unsigned long at; int dx, dy, button, state; } ScriptMouse;
 static ScriptMouse *mscript;
 static int nmscript;
@@ -2867,17 +2868,23 @@ static void mouse_script_frame(unsigned long frame)
         if (m->state == 0 && frame >= m->at) {
             m->state = 1;
             if (m->button < 0) {
+                int ox, oy, nx, ny;
+                host_mouse_where(&ox, &oy);
                 host_mouse_at(m->dx, m->dy);
+                host_mouse_where(&nx, &ny);
+                raw_mouse(nx - ox, ny - oy, -1, 0, 0);
                 m->state = 2;
                 LOGA("MOUSE: frame %lu: at %d,%d", frame, m->dx, m->dy);
             } else {
                 input_mouse_button(m->button, 1);
+                raw_mouse(0, 0, m->button, 1, 0);
                 host_mouse_button(m->button, 1);
                 LOGA("MOUSE: frame %lu: %s down", frame, m->button ? "R" : "L");
             }
         } else if (m->state == 1 && frame >= m->at + 3) {
             m->state = 2;
             input_mouse_button(m->button, 0);
+            raw_mouse(0, 0, m->button, 0, 0);
             host_mouse_button(m->button, 0);
         }
     }

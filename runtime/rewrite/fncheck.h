@@ -58,7 +58,7 @@ typedef struct {
 typedef struct { const char *name; void (*fn)(FcCtx *k); const char *about; } FcCase;
 #define FNCASE(name, about) \
     static void fncase_##name(FcCtx *k); \
-    static const FcCase fc_case_##name __attribute__((used, section("fncheck_cases"), aligned(8))) = \
+    static const FcCase fc_case_##name REGTABLE(fncheck_cases, ".rwfc") = \
         {#name, fncase_##name, about}; \
     static void fncase_##name(FcCtx *k)
 
@@ -66,7 +66,7 @@ typedef struct { const char *name; void (*fn)(FcCtx *k); const char *about; } Fc
 typedef struct { const char *name; uint32_t (*fn)(FcCtx *k); const char *about; } FcName;
 #define FCNAME(name, about) \
     static uint32_t fcname_##name(FcCtx *k); \
-    static const FcName fc_name_##name __attribute__((used, section("fncheck_names"), aligned(8))) = \
+    static const FcName fc_name_##name REGTABLE(fncheck_names, ".rwfn") = \
         {#name, fcname_##name, about}; \
     static uint32_t fcname_##name(FcCtx *k)
 

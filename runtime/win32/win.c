@@ -18,6 +18,7 @@
 #include "win.h"
 #include "input.h"
 #include "pad.h"
+#include "../../third_party/anttools/pad/ant_pad.h"
 #include "sound.h"
 
 static SDL_Window *window;
@@ -68,56 +69,29 @@ static void audio_open(void)
 }
 
 /* ------------------------------------------------------------------ rumble */
-#define MAXPADS 8
-static SDL_Gamepad *pad_of_slot[MAXPADS];
-
 static int rumble_on = 1;            /* Enhanced option "rumble" */
 static int rumble_port;              /* the port called win_rumble_set: its own rumble option (levels) */
 void win_rumble_set(int on) { rumble_on = on != 0; rumble_port = 1; }   /* (a port's Controls screen) */
 
-static void rumble(int slot, uint16_t low, uint16_t high, uint32_t ms)
+/* the game's rumble on its joystick `joy`: the controllers that joystick has shake (pad.c),
+   played by AntTools' SDL part */
+static void rumble(int joy, uint16_t low, uint16_t high, uint32_t ms)
 {
     if (!rumble_on)
         return;
-    for (int i = 0; i < MAXPADS; i++)   /* slot: the game's joystick; its controllers shake (pad.c) */
-        if (pad_of_slot[i] && pad_rumbles(slot, i))
-            SDL_RumbleGamepad(pad_of_slot[i], low, high, ms == 0xffffffffu ? 0xffffffffu : ms);
+    for (int s = 0; s < ANT_PAD_MAX_SLOTS; s++)
+        if (pad_rumbles(joy, s))
+            ant_pad_rumble_slot(s, low, high, ms);
 }
 
 /* ------------------------------------------------------------------ controllers (pad.c) */
+/* SDL's gamepads are AntTools' (ant_pad_sdl.c: any order, late, unplugged, identity by GUID and
+   serial); pad.c makes them the game's joysticks. pad.h numbers buttons and axes as SDL3. */
 _Static_assert((int)SDL_GAMEPAD_BUTTON_SOUTH == PAD_A && (int)SDL_GAMEPAD_BUTTON_START == PAD_START &&
                (int)SDL_GAMEPAD_BUTTON_DPAD_UP == PAD_DUP && (int)SDL_GAMEPAD_BUTTON_MISC1 == PAD_MISC1 &&
                (int)SDL_GAMEPAD_BUTTON_COUNT <= PAD_BUTTONS, "pad.h numbers buttons as SDL3");
 _Static_assert((int)SDL_GAMEPAD_AXIS_LEFTX == PAD_LX && (int)SDL_GAMEPAD_AXIS_RIGHT_TRIGGER == PAD_RT &&
                (int)SDL_GAMEPAD_AXIS_COUNT == PAD_AXES, "pad.h numbers axes as SDL3");
-
-static int gamepad_slot(SDL_JoystickID id)
-{
-    SDL_Gamepad *g = SDL_GetGamepadFromID(id);
-    if (!g) return -1;
-    return (int)(intptr_t)SDL_GetPointerProperty(SDL_GetGamepadProperties(g), "insane.slot", NULL) - 1;
-}
-
-static void gamepad_added(SDL_JoystickID id)
-{
-    if (gamepad_slot(id) >= 0)
-        return;                                 /* attached at start-up already */
-    if (port_getenv("PAD"))
-        return;                                 /* a scripted test: its controller is the only one */
-    SDL_Gamepad *g = SDL_OpenGamepad(id);
-    if (!g) return;
-    char guid[64];
-    SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), guid, sizeof guid);
-    const char *serial = SDL_GetGamepadSerial(g);
-    char key[160];
-    snprintf(key, sizeof key, "%s/%s", guid, serial ? serial : "");
-    const char *name = SDL_GetGamepadName(g);
-    int slot = pad_attach(key, name ? name : "Controller");
-    LOG(LOG_INPUT, "controller \"%s\" connected as joystick %d", name ? name : "?", slot);
-    if (slot >= 0 && slot < MAXPADS)
-        pad_of_slot[slot] = g;
-    SDL_SetPointerProperty(SDL_GetGamepadProperties(g), "insane.slot", (void *)(intptr_t)(slot + 1));
-}
 
 /* Scripted keys (<PORT>_KEYS) reach the window procedure too, like real ones. */
 static void script_key(int dik, int down)
@@ -342,12 +316,10 @@ void win_init(void)
     if (!deterministic)
         audio_open();
     /* controllers already connected: attached now, since the game looks for joysticks once,
-       before its first frame (their "added" events then find them attached) */
-    int n = 0;
-    SDL_JoystickID *ids = deterministic ? NULL : SDL_GetGamepads(&n);   /* (test runs: scripted only) */
-    for (int i = 0; ids && i < n; i++)
-        gamepad_added(ids[i]);
-    SDL_free(ids);
+       before its first frame (their "added" events then find them attached). Test runs and a
+       scripted controller (<PORT_ENV>_PAD) have the scripted one only. */
+    const char *script = port_getenv("PAD");
+    ant_pad_sdl_init(deterministic || script ? ANT_PAD_SDL_NO_GAMEPADS : 0);
 }
 
 static void desktop_probe(void);
@@ -666,10 +638,14 @@ static void key_event(const SDL_KeyboardEvent *k, int down)
    sits in the window (scaled, letterboxed); its port_window_to_game maps a window pixel to the
    game's (returns 0 when it has no picture yet: the window's own pixels then), and
    port_game_per_pixel scales relative motion. Window points are first made pixels (HiDPI). */
-__attribute__((weak)) int port_window_to_game(float x, float y, float *gx, float *gy)
+__attribute__((weak)) int d3d_window_to_game(float x, float y, float *gx, float *gy)     /* (d3d9.c) */
 {
     (void)x; (void)y; (void)gx; (void)gy;
     return 0;
+}
+__attribute__((weak)) int port_window_to_game(float x, float y, float *gx, float *gy)
+{
+    return d3d_window_to_game(x, y, gx, gy);
 }
 __attribute__((weak)) float port_game_per_pixel(void) { return 1.0f; }
 static float window_density(void)
@@ -705,7 +681,7 @@ void host_pump(void)
     if (!sdl_ok || !pthread_equal(pthread_self(), sdl_thread))
         return;
     if (window)
-        SDL_SetWindowRelativeMouseMode(window, input_mouse_captured() != 0);
+        SDL_SetWindowRelativeMouseMode(window, input_mouse_captured() || host_mouse_recentred());
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         /* test runs take only their scripted input: the desktop's (keys, mouse, focus, a real
@@ -726,7 +702,13 @@ void host_pump(void)
                 extern void raw_mouse(int dx, int dy, int button, int down, int wheel);
                 raw_mouse((int)lroundf(e.motion.xrel * k), (int)lroundf(e.motion.yrel * k), -1, 0, 0);
             }
-            post_message(0x0200, 0, mouse_lparam(e.motion.x, e.motion.y));
+            if (host_mouse_recentred()) {
+                float k = window_density() * port_game_per_pixel();
+                post_message(0x0200, 0, host_mouse_moved(1, (int)lroundf(e.motion.xrel * k), (int)lroundf(e.motion.yrel * k)));
+            } else {
+                uint32_t p = mouse_lparam(e.motion.x, e.motion.y);
+                post_message(0x0200, 0, host_mouse_moved(0, (int16_t)p, (int16_t)(p >> 16)));
+            }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
@@ -738,7 +720,7 @@ void host_pump(void)
             raw_mouse(0, 0, b, down, 0);
             static const uint32_t msgs[3][2] = {{0x0202, 0x0201}, {0x0205, 0x0204}, {0x0208, 0x0207}};
             if (b < 3)
-                post_message(msgs[b][down], 0, mouse_lparam(e.button.x, e.button.y));
+                post_message(msgs[b][down], 0, host_mouse_recentred() ? host_mouse_moved(1, 0, 0) : mouse_lparam(e.button.x, e.button.y));
             break;
         }
         case SDL_EVENT_MOUSE_WHEEL:
@@ -746,6 +728,9 @@ void host_pump(void)
             {
                 extern void raw_mouse(int dx, int dy, int button, int down, int wheel);
                 raw_mouse(0, 0, -1, 0, (int)(e.wheel.y * 120));
+                int mx, my;
+                host_mouse_where(&mx, &my);     /* WM_MOUSEWHEEL (screen coordinates) */
+                post_message(0x020a, (uint32_t)(int)(e.wheel.y * 120) << 16, ((uint32_t)my << 16) | ((uint32_t)mx & 0xffff));
             }
             break;
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -767,22 +752,11 @@ void host_pump(void)
             break;
         }
         case SDL_EVENT_GAMEPAD_ADDED:
-            gamepad_added(e.gdevice.which);
-            break;
-        case SDL_EVENT_GAMEPAD_REMOVED: {
-            int slot = gamepad_slot(e.gdevice.which);
-            if (slot >= 0) pad_detach(slot);
-            if (slot >= 0 && slot < MAXPADS) pad_of_slot[slot] = NULL;
-            SDL_Gamepad *g = SDL_GetGamepadFromID(e.gdevice.which);
-            if (g) SDL_CloseGamepad(g);
-            break;
-        }
+        case SDL_EVENT_GAMEPAD_REMOVED:
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-            pad_axis(gamepad_slot(e.gaxis.which), e.gaxis.axis, e.gaxis.value);
-            break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         case SDL_EVENT_GAMEPAD_BUTTON_UP:
-            pad_button(gamepad_slot(e.gbutton.which), e.gbutton.button, e.gbutton.down);
+            ant_pad_sdl_event(&e);          /* (AntTools; pad.c hears of it through its change callback) */
             break;
         default:
             break;

@@ -43,6 +43,7 @@ void eh_push(CPU *c, EHFrame *f, uint32_t esp, const uint32_t *at)
     f->next = eh_top;
     f->esp = esp;
     f->at = at;
+    f->dispatching = eh_dispatching;
     eh_top = f;
 }
 
@@ -72,7 +73,8 @@ static int eh_resume(CPU *c, uint32_t target, uint32_t esp, uint32_t ebp, const 
                 c->ebp = ebp;
                 eh_resumed = f;
                 eh_resumed_c = c;
-                eh_dispatching = 0;      /* (the dispatch it came from is abandoned) */
+                eh_dispatching = f->dispatching;     /* (the dispatches begun since are abandoned; one whose handler
+                                                        called this function goes on) */
                 __builtin_longjmp(f->jb, 1);
             }
     }
@@ -98,6 +100,14 @@ int eh_resume_place(CPU *c, uint32_t target)
    the frame's; the block's first act is esp = [ebp-0x18]) */
 int eh_resume_call(CPU *c, uint32_t target)
 {
+    /* (first whether any live frame goes on there: a call to a function the translator missed has any
+       ebp, and reading through it crashed before icall could name the address: Vampire: Bloodlines) */
+    int held = 0;
+    for (EHFrame *f = eh_top; f && !held; f = f->next)
+        for (const uint32_t *p = f->at; *p && !held; p++)
+            held = *p == target;
+    if (!held)
+        return 0;
     return eh_resume(c, target, R32(c->ebp - 0x18), c->ebp, "exception handled (__except block)");
 }
 

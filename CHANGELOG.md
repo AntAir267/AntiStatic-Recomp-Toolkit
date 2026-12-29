@@ -3,6 +3,87 @@
 "Regenerate" means a port moving to this version should translate its game again (the generated
 C changes).
 
+## v0.2.71 (2026-12-29)
+
+**Before anything else:** AntiStatic now has a submodule of its own, AntTools. A port needs
+`git submodule update --init --recursive`, and the build steps in a port's README should say so too: without it the
+build stops at `anttools_pad.c`. Then regenerate and rebuild everything (see the end of this entry).
+
+Controllers and mouse
+- **Controllers run on AntTools' pad code** (runtime/win32/pad.c, third_party/anttools): any controller, plugged in at any
+  time, as before, now shared with the other toolkits. Ports' Makefiles don't change.
+- **The real mouse reaches a game that reads the cursor:** GetCursorPos follows it, a game that puts the cursor back every
+  frame gets relative motion, and the wheel arrives as WM_MOUSEWHEEL. This holds for every port. Mouse messages also carry
+  the buttons held, as Windows' do. `PORT_MOUSE_MOVE_AFTER_UP 1` sends a move after each button-up, for a game that
+  needs one (Vampire: Bloodlines). Before this, a game whose menus read GetCursorPos ignored the mouse (Stranglehold).
+- **`PORT_D3D9_KEEP_ASPECT`: the mouse fits the picture** when it has black bars or another size than the window. A port's own
+  `port_window_to_game` still comes first (Stranglehold can drop its own).
+- **Not tried by hand yet:** nobody has played with real controllers (vibration included) or tried mouse look on this version. Both
+  passed scripted tests only, so try them in your port before giving out a build.
+
+Direct3D 7 renderer
+- **In-car mirrors no longer cover what is in front of them** (from 1NSANE, its issue #29), with FSR 2, TAA, FXAA or 16-bit
+  colour. Not tested with DLSS.
+- **Traced reflections:** no longer drawn over see-through parts in front of them, such as fences and bushes (1NSANE's
+  issue #21), and rays pass the sides a draw culls.
+
+Direct3D 8 and 9
+- **Anti-aliasing for games that draw straight into the back buffer:** `PORT_D3D9_MSAA_BACKBUFFER` (runtime/d3d9/d3d9_msaa.c,
+  from Enter the Matrix; off by default).
+- **runtime/vk9:** pixel shader model 1.4, the `dst` instruction, constants of ps_1_x held to -1..1. New shaders are added to
+  the saved file instead of rewriting it whole. Anisotropic filtering is 16x by default under Direct3D 9, so a port
+  on vk9 looks sharper. (From Vampire: Bloodlines.)
+- A windowed game's 0 x 0 back buffer takes the window's size; `port_d3d8_backbuffer` lets a port choose its own.
+- The bridge forgets a device that goes with its last surface or texture.
+- `--test` and hidden runs keep DXVK's shader cache in their own user folder, so they can't damage a player's.
+
+Windows stand-ins
+- **MoveFileEx over an old file keeps it until the new one takes its place.** A copy that fails is reported.
+- An exception caught inside another one's handler leaves the outer one's dispatch as it was.
+- A loader lock, a real environment, static TLS for DLLs loaded later, and an optional process block (`PORT_PEB 1`).
+- **GetDC(NULL) gives the same screen DC each time.** Every call made a new one, so a game asking each frame crashed after 4,096
+  ("GDI: out of objects").
+- **DirectSound gives the primary buffer's format back as it was set:** an extensible one came back as a plain one, and a game that
+  compares the two gave up its sound.
+- **Saved settings survive a full disk:** registry.txt was replaced even when the new one could not be written whole. Now the old
+  one is kept, the log says so, and the next save tries again. options.txt too.
+- File names after either slash, registry keys ending in a backslash, SHGetFolderPath making the user's folders.
+- `<PORT_ENV>_ARGS` adds to the game's command line.
+
+Windows builds (made with Zig)
+- **A function that goes on after a caught exception gets its own frame back** (runtime/cpu/cpu.h). Clang for 64-bit Windows
+  records something else than the frame pointer there, so the function read wrong local values and handed its caller
+  spoiled floating-point registers, or crashed. Found, with the cure, by Oddtom.
+  **Windows builds people already have are affected:** every version so far, in a game that catches exceptions (Test Drive 6's
+  only could in rare failures of the C runtime). Rebuild.
+- **Hand-written functions and stack fixes are really in a Windows build** (runtime/rewrite/regtable.h): `DECOMP`, `STACKFIX`,
+  `FNCASE` and `FCNAME` were left out there without a word. Also found by Oddtom. A port that writes such
+  table entries itself should use `REGTABLE`.
+- `tests/win_eh` checks both, without needing Windows.
+
+Translator
+- `SITE_HOOKS`: a port's own code before an instruction, or in its place (docs/BUILD-CONFIG.md).
+- A linked-in `_CxxThrowException` is found by its code and known never to return: `NORETURN_ADDRS` lines for it can go.
+- More functions found behind calls that never return; calls through global float function pointers keep the x87 stack right.
+
+Test runs (`--test`)
+- A timeout goes to the waiting thread that has gone longest without one: of several, the first always got it, and a run
+  could stand for ever.
+- The scripted `MOUSE` also arrives as raw input. `PORT_HASH_MODULES 1` puts the DLLs' images into the memory hash.
+- Known: when the main thread waits and every other thread is in a timed wait, the run still stands ("the turn is stuck").
+
+Known, in every version so far
+- A registry key that a game makes but stores nothing in is forgotten when it is closed, so a game that opens it again to store in it
+  later loses that setting. Fixed in the next version. Until then a port can put an empty default value in the key at the start.
+
+Moving to v0.2.71: fetch the submodules as above, **regenerate**, and rebuild everything (cpu.h changed). A Direct3D 9
+port's `gen/d3d9_gen.c` is made again by itself. No baselines to re-record for most games (seven of the eight in the
+cross-check kept theirs). Test Drive 6's memory hashes move from frame 1, by one stored GDI handle's number (GetDC(NULL) no longer
+uses one up each time): record them again; any game that calls GetDC(NULL) more than once can see the same. Hashes can also move for one whose DLLs load late with static TLS or start threads as they load, or whose
+test route drags the mouse or clicks its right or middle button: look at the first difference before recording new ones.
+- third_party/dmusic/LICENSE.TinySoundFont: TinySoundFont's licence text, to go with a game's package beside LICENSE.md
+  (games that use DirectMusic).
+
 ## v0.2.70 (2026-12-22)
 
 - **A caught C++ exception no longer loses the handlers outside it** (runtime/win32/eh.c; found by one of the ports).
@@ -121,7 +202,10 @@ From the 1NSANE port (issues #13, #14, #20, #21; GPT-6.3-Astra's diagnoses, chec
 Moving to v0.2.66: regenerate to get the translator fixes (data_at, the joined code sections,
 `module_deps`). Without it, a port builds and runs as on v0.2.65. 1NSANE already carried the d3d7 fixes
 as patches 0001-0003, which it now drops. Another Direct3D 7 port's pictures change only where it draws
-that exact pass; if its image check differs there, re-record that baseline.
+that exact pass; if its image check differs there, re-record that baseline. A port with translated DLLs
+that import each other may start them in another order once regenerated: its `--test` memory hashes then
+differ from the first frames while the drawing stays the same, and its baselines need recording again
+(Enter the Matrix: with the old order, all its hashes came back).
 
 ## v0.2.65 (2026-11-30)
 

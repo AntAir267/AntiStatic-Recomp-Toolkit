@@ -259,6 +259,19 @@ vec3 refl_fogged(Globals G, vec3 c, float t, float e0)
     return mix(G.fogcol.rgb, c, f);
 }
 
+/* Is a hit on a side its draw culls? The game draws most parts from one side only, and its cars rely
+   on it: inner panels lie where only their back could be seen, some just outside the paint. Rays see
+   both sides, so the paint reflected them (1NSANE issue #21: hard-edged blocks, seats through doors).
+   Geom.flags bits 4-5 hold the draw's D3DCULL; the structures' front face is Direct3D's clockwise one
+   seen from behind [verified: 1NSANE, hits coloured by both]. */
+bool undrawn(Globals G, uint slot, uint g, bool front)
+{
+    if (int(g) >= G.slots2.y)
+        return false;
+    uint cull = (sh.geo[slot * uint(G.slots2.w) + g].flags >> 4) & 3u;
+    return cull == 3u ? front : cull == 2u && !front;
+}
+
 /* What a ray from o (camera-relative, e0 game units from the eye) along d meets, shaded and fogged
    over its length. thr: the pixel's dither threshold, so an object fading in or out by the distance
    fade is seen as much as it is drawn there. A ray cone for the textures' levels of detail: w0 game
@@ -268,12 +281,23 @@ vec3 refl_fogged(Globals G, vec3 c, float t, float e0)
 vec3 reflection(Globals G, uint slot, vec3 o, vec3 d, float thr, float e0, float w0, float cone, float haze)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, tlas[slot], 0u, 0x03u, o, 0.0, d, G.refl.z);
     float through = 1.0, lt = 3.0e38;   /* what the layers let through; the nearest one's t */
     uint lg = 0u, lp = 0u;
     vec2 lb = vec2(0.0);
+    /* Opaque triangles stop a ray without asking here, so one that ends on a side the game doesn't draw is
+       traced again, whole, with every triangle asked about: the layers before that side count as before. */
+    for (int pass = 0; pass < 2; pass++) {
+    rayQueryInitializeEXT(rq, tlas[slot], pass == 0 ? gl_RayFlagsNoneEXT : gl_RayFlagsNoOpaqueEXT, 0x03u, o, 0.0, d, G.refl.z);
+    through = 1.0;
+    lt = 3.0e38;
     while (rayQueryProceedEXT(rq))
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            if (rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false) == INST_TERRAIN) {
+                rayQueryConfirmIntersectionEXT(rq);
+                continue;
+            }
+            if (undrawn(G, slot, rayQueryGetIntersectionGeometryIndexEXT(rq, false), rayQueryGetIntersectionFrontFaceEXT(rq, false)))
+                continue;
             float a = refl_alpha(rq, G, slot, thr, w0, cone, d, haze), t = rayQueryGetIntersectionTEXT(rq, false);
             if (a >= 0.98) {
                 rayQueryConfirmIntersectionEXT(rq);
@@ -288,6 +312,11 @@ vec3 reflection(Globals G, uint slot, vec3 o, vec3 d, float thr, float e0, float
                 }
             }
         }
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT ||
+        rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true) == INST_TERRAIN ||
+        !undrawn(G, slot, rayQueryGetIntersectionGeometryIndexEXT(rq, true), rayQueryGetIntersectionFrontFaceEXT(rq, true)))
+        break;
+    }
     vec3 c;
     float th = 3.0e38;
     if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {

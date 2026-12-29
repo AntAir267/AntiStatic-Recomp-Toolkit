@@ -33,6 +33,9 @@ int host_no_screen(void);                 /* SDL's offscreen driver: no real scr
    then options_changed(), labels to show; returns how many (at most max) */
 int host_screen_choices(const char **values, const char **labels, int max);
 void host_mouse_where(int *x, int *y);
+void raw_mouse(int dx, int dy, int button, int down, int wheel);   /* as raw input, when the game asked for it */
+int host_mouse_recentred(void);           /* the game puts the cursor back every frame (mouse look) */
+uint32_t host_mouse_moved(int relative, int x, int y);
 void host_mouse_button(int b, int down);   /* 0 left, 1 right, 2 middle */
 
 /* keyboard tables (keys.c) */

@@ -36,6 +36,9 @@ repository:
 
     glslangValidator --target-env vulkan1.3 --vn spv_<name with _ for .> -o shaders/<file>.spv.h shaders/<file>
 
+`tests/d3d7_shaders.sh` compiles every version of draw.frag (its defines are in the script) and says which
+differ from the kept files.
+
 ## Checks
 
 LEGO Island 2 built on this copy (the out-of-tree build of the toolkit's handoff notes) keeps its

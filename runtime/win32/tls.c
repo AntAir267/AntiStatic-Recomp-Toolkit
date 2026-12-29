@@ -8,7 +8,10 @@
    TLS callbacks (void __stdcall cb(base, reason, 0)) run as Windows runs them: a DLL's before its
    DllMain (PROCESS_ATTACH), the program's after every DLL started and before its entry point,
    and every module's on each thread's start (THREAD_ATTACH, before DllMain's) and end
-   (THREAD_DETACH). As on XP, a DLL loaded later (LoadLibrary) gets no static TLS: logged.
+   (THREAD_DETACH). A DLL loaded later (LoadLibrary) gets its own index too, as Vista and later give
+   it (XP gave none: its index stayed 0 and it wrote into the first module's variables; all six of
+   one port's DLLs have some). Every module is in memory from the start here, so all indexes and
+   blocks are made then; its callbacks run only once it has started.
 
    (recomp-kit's runtime/loader.cpp and SwARc's process.cpp do the same; written for this runtime.) */
 #include <string.h>
@@ -41,10 +44,6 @@ void tls_setup(void)
         uint32_t d = tls_dir(m);
         if (!d)
             continue;
-        if (m->is_dll && !module_at_startup(m)) {
-            LOG(LOG_ALWAYS, "%s has static TLS but is loaded later: none given (as Windows XP)", m->name);
-            continue;
-        }
         if (tls_count == TLS_MAX)
             fatal("more than %d modules with static TLS", TLS_MAX);
         TlsModule *t = &tls_mods[tls_count];
@@ -111,7 +110,10 @@ void tls_thread_end(CPU *c)
 {
     if (!tls_has_callbacks)
         return;
+    loader_lock();
     for (int i = 1; i < module_count; i++)
-        tls_callbacks(c, &module_table[i], 3);
+        if (module_started(&module_table[i]))
+            tls_callbacks(c, &module_table[i], 3);
     tls_callbacks(c, &module_table[0], 3);
+    loader_unlock();
 }

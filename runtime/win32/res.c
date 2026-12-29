@@ -146,8 +146,7 @@ API(USER32, LoadStringW, 4)
    Only Game.exe's own version block is available (the game reads its version number). */
 static int version_block(const char *path, uint32_t *data, uint32_t *size)
 {
-    const char *base = strrchr(path, '\\');
-    base = base ? base + 1 : path;
+    const char *base = path_file_name(path);
     if (strcasecmp(base, "Game.exe") && strcasecmp(base, "Game.exe\""))
         return 0;
     return resource_find(16, 1, data, size);

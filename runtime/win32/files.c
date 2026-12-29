@@ -139,11 +139,11 @@ static int copy_file(const char *from, const char *to)
     if (b < 0) { close(a); return 0; }
     char buf[65536];
     ssize_t r;
-    while ((r = read(a, buf, sizeof buf)) > 0)
-        if (write(b, buf, r) != r) break;
+    int ok = 1;
+    while (ok && (r = read(a, buf, sizeof buf)) != 0)
+        ok = r > 0 && write(b, buf, r) == r;
     close(a);
-    close(b);
-    return 1;
+    return close(b) == 0 && ok;         /* (a full disk: the program is told) */
 }
 
 /* XBOX DATA (option xbox_data = on, the default): files the Xbox version has better, prepared
@@ -576,11 +576,12 @@ int runtime_delete_file(const char *name) { return delete_file(name); }   /* (st
 API(KERNEL32, DeleteFileA, 1) { return delete_file(gstr(ARG(0))); }
 API(KERNEL32, DeleteFileW, 1) { char b[1024]; return delete_file(gwstr(ARG(0), b, sizeof b)); }
 
-static int move_file(const char *src, const char *dst)
+/* replace: an old target goes only as the new file takes its place, so a move that fails leaves it */
+static int move_file(const char *src, const char *dst, int replace)
 {
     char from[2048], to[2048];
     int exists = path_to_host(src, from, sizeof from, 0);
-    if (exists && path_to_host(dst, to, sizeof to, 1)) {
+    if (exists && path_to_host(dst, to, sizeof to, 1) && !replace) {
         LOG(LOG_FILE, "MoveFile(\"%s\", \"%s\") -> 0 (the target exists)", src, dst);
         set_last_error(183);                    /* (Windows: ERROR_ALREADY_EXISTS, the target kept) */
         return 0;
@@ -592,17 +593,40 @@ static int move_file(const char *src, const char *dst)
         if (!strncmp(from, user, strlen(user)))
             ok = rename(from, to) == 0;
         else
-            ok = copy_file(from, to);           /* never remove from the game folder */
+        {                                       /* never remove from the game folder */
+            static _Atomic unsigned moves;      /* (a name of this move's own: another may be on its way to the same place) */
+            char tmp[2100];
+            snprintf(tmp, sizeof tmp, "%s.moving-%d-%u", to, (int)getpid(), moves++);
+            ok = copy_file(from, tmp) && rename(tmp, to) == 0;
+            if (!ok) unlink(tmp);
+        }
     }
     LOG(LOG_FILE, "MoveFile(\"%s\", \"%s\") -> %d", src, dst, ok);
     if (!ok) set_last_error(2);
     return ok;
 }
-API(KERNEL32, MoveFileA, 2) { return move_file(gstr(ARG(0)), gstr(ARG(1))); }
+/* flags: 1 the target replaced, 2 a copy will do (always here), 8 written through (always) */
+static int move_file_ex(const char *src, const char *dst, uint32_t flags)
+{
+    if (!src || !dst || flags & ~0xbu) {
+        LOG(LOG_ALWAYS, "MoveFileEx: flags %x%s not supported", flags, dst ? "" : " with no target");
+        set_last_error(87);
+        return 0;
+    }
+    if (!strcasecmp(src, dst)) return 1;
+    return move_file(src, dst, flags & 1);
+}
+API_WEAK(KERNEL32, MoveFileExA, 3) { return move_file_ex(gstr(ARG(0)), gstr(ARG(1)), ARG(2)); }
+API_WEAK(KERNEL32, MoveFileExW, 3)
+{
+    char a[1024], b[1024];
+    return move_file_ex(ARG(0) ? gwstr(ARG(0), a, sizeof a) : NULL, ARG(1) ? gwstr(ARG(1), b, sizeof b) : NULL, ARG(2));
+}
+API(KERNEL32, MoveFileA, 2) { return move_file(gstr(ARG(0)), gstr(ARG(1)), 0); }
 API(KERNEL32, MoveFileW, 2)
 {
     char a[1024], b[1024];
-    return move_file(gwstr(ARG(0), a, sizeof a), gwstr(ARG(1), b, sizeof b));
+    return move_file(gwstr(ARG(0), a, sizeof a), gwstr(ARG(1), b, sizeof b), 0);
 }
 
 static int set_cwd(const char *p)
@@ -754,8 +778,7 @@ static void sort_names(Find *f)
 static uint32_t find_first(const char *spec, uint32_t data, int wide)
 {
     char dirpart[600], pat[260];
-    const char *slash = strrchr(spec, '\\');
-    if (!slash) slash = strrchr(spec, '/');
+    const char *name = path_file_name(spec), *slash = name > spec ? name - 1 : NULL;     /* (the last slash of either kind) */
     if (slash) {
         snprintf(dirpart, sizeof dirpart, "%.*s", (int)(slash - spec), spec);
         snprintf(pat, sizeof pat, "%s", slash + 1);

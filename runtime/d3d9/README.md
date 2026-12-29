@@ -54,9 +54,10 @@ disassembler, the replacement-shader table), `d3dinv_report.py` (the inventory s
 | --- | --- | --- |
 | `PORT_D3D9_ANTIALIASING` | `"off"` | option `antialiasing`'s default (`off`, `2x`, `4x`, `8x`; d3d9_msaa.c). etm-native: `"4x"` |
 | `PORT_D3D9_MSAA_KEEP_DEPTH` | `0` | 1: a target of the device depth buffer's size set while that buffer stays bound gets its twin then (a game that never sets its depth buffer again, Nitronic Rush), and a clear of that buffer while no twin is bound is made in its twin too; off for a game that sets a target and then a depth buffer of its own |
+| `PORT_D3D9_MSAA_BACKBUFFER` | `0` | 1: a game that draws its 3D straight into the back buffer with the device's own depth buffer (Enter the Matrix): the back buffer, and only it, gets the twin, resolved before each present; the game's texture targets are drawn as it asks, and what an XYZRHW FVF draws (menus, text, HUD, films) is not multisampled (told by the FVF only: a POSITIONT vertex declaration counts as 3D). The game copying out of the back buffer or locking it to read gets the resolved picture; writing into it (StretchRect, UpdateSurface, ColorFill, a lock) or using it with a depth buffer of its own turns antialiasing off for that device, with a line in the log |
 | `PORT_D3D9_ANISOTROPIC` | `"16"` | option `anisotropic`'s default (`off`, `2`, `4`, `8`, `16`: DXVK's d3d9.samplerAnisotropy) |
 | `PORT_D3D9_SHADOW_FILTER` | `"original"` | option `shadow_filter`'s default (`original`, `3`, `5`, `7`; needs DXVK's soft-shadows patch) |
-| `PORT_D3D9_KEEP_ASPECT` | 0 | 1: a back buffer of another shape than the window is shown centred, black bars, not stretched (Stranglehold) |
+| `PORT_D3D9_KEEP_ASPECT` | 0 | 1: a back buffer of another shape than the window is shown centred, black bars, not stretched, and the mouse fits it (Stranglehold) |
 | `PORT_D3D9_KEEP_LOCK_COPIES` | 0 | 1: a DYNAMIC or SYSTEMMEM texture's lock gives the same program copy every time (Bink videos decoding into old frames: Stranglehold). Changes the program's allocations, so memory hashes |
 
 Options read: `vsync` (off: a game's interval ONE becomes IMMEDIATE; on: ONE), `anisotropic`,

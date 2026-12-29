@@ -148,7 +148,7 @@ struct DS {
     uint32_t obj;
     int refs, initialized;
     uint32_t level, hwnd, speaker;
-    uint8_t pfmt[18];             /* primary format; Windows' default is 22 kHz 8-bit stereo */
+    uint8_t pfmt[40];             /* primary format; Windows' default is 22 kHz 8-bit stereo */
     Buf *primary;
     /* the 3D listener (the primary buffer's IDirectSound3DListener) */
     uint32_t lobj;
@@ -1040,7 +1040,7 @@ static DS *ds_new(int initialized)
     d->refs = 1;
     d->initialized = initialized;
     d->speaker = DSSPEAKER_STEREO_WIDE;
-    memcpy(d->pfmt, default_primary, sizeof d->pfmt);
+    memcpy(d->pfmt, default_primary, sizeof default_primary);
     d->lis = (struct Lis){{0, 0, 0}, {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1.0f, 1.0f, 1.0f};
     d->lpend = d->lis;
     d->obj = com_new(&ds_cls, d);
@@ -1591,13 +1591,11 @@ SMETHOD(buf_SetFormat, 2)
             wfx_str(wfx, w, sizeof w), hr);
         return hr;
     }
-    fm.raw[0] = 1;                 /* the primary keeps a plain WAVEFORMATEX */
-    fm.raw[1] = 0;
-    fm.raw[16] = fm.raw[17] = 0;
-    fm.len = 18;
+    /* kept whole, an extensible one too, and GetFormat gives it back so, as Wine's primary.c does (primarybuffer_SetFormat,
+       PrimaryBufferImpl_GetFormat): a game may compare it with what it set */
     apply_format(b, &fm);
     primary_layout(b);
-    memcpy(b->ds->pfmt, fm.raw, 18);
+    memcpy(b->ds->pfmt, fm.raw, sizeof b->ds->pfmt);
     /* the device keeps mixing at its own rate, as on current Windows */
     LOG(LOG_SOUND, "IDirectSoundBuffer::SetFormat(%s, %s)", BUFNAME(b), wfx_str(wfx, w, sizeof w));
     return DS_OK;

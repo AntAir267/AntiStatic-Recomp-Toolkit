@@ -9,12 +9,31 @@
    target without its twin: three full-size resolves a frame, not one at every change of target.
    The game never sees the twins: it is told its own targets are bound. Targets with other depth
    buffers (the reflection cube, the shadow map) and the screen itself are left as they were.
-   A game drawing its 3D straight into the back buffer never engages it (Enter the Matrix). */
+   A game drawing its 3D straight into the back buffer never engages it unless its port sets
+   PORT_D3D9_MSAA_BACKBUFFER (below). */
 #include <stdlib.h>
 #include "d3d9_bridge.h"
 #include "options.h"
 #ifndef PORT_D3D9_MSAA_KEEP_DEPTH
 #define PORT_D3D9_MSAA_KEEP_DEPTH 0
+#endif
+/* PORT_D3D9_MSAA_BACKBUFFER 1: a game that draws its 3D straight into the back buffer with the
+   device's own depth buffer (Enter the Matrix). The back buffer, and only it, has a twin, bound from
+   the device's creation on and resolved into it before each present. Every other target is drawn as
+   the game asks, with the device's own single-sampled depth buffer where the game leaves that bound:
+   Enter the Matrix's Focus draws the player into a 512x512 texture that way (it clears the depth
+   first), which a multisampled back buffer (the present parameters' MultiSampleType) breaks: a depth
+   buffer of another sample count than its target can't be used [verified: its code, 0x7c007b; its
+   settings loader reads a MULTISAMPLE setting and writes 0 over it]. What is drawn in screen
+   coordinates (an XYZRHW FVF: menus, text, HUD, films) is drawn without multisampling, for the reason
+   at overlay_set (told by the FVF only: a vertex declaration with POSITIONT is taken as 3D).
+   The game reaching the back buffer itself (not by drawing) meets the real one: read (a copy out of it,
+   a read-only lock), the twin is resolved into it first; written (a copy or fill into it, a lock for
+   writing), or used with a depth buffer of the game's own, antialiasing goes off for that device, once,
+   with a line in the log: a write isn't copied into the twin, whose next resolve would wipe it. The rest
+   of that one frame is drawn without what the depth twin held. */
+#ifndef PORT_D3D9_MSAA_BACKBUFFER
+#define PORT_D3D9_MSAA_BACKBUFFER 0
 #endif
 
 /* a twin: the game's target, its multisampled twin, the target's texture (pointer only), and
@@ -27,8 +46,12 @@ static void *ms_ds;             /* dev_ds's twin */
 static void *want_rt, *want_ds; /* what the game has bound (referenced while bound) */
 static void *host_rt;           /* the target bound at the device */
 static Twin *bound;             /* the twin bound (NULL: none) */
+static void *bb_dev;            /* the device whose back buffer has a twin (PORT_D3D9_MSAA_BACKBUFFER) */
 static uint32_t game_msaa = TRUE;   /* the game's D3DRS_MULTISAMPLEANTIALIAS */
 static int overlay;             /* drawing the overlay (below) */
+
+static Twin *twin_of(void *dev, void *rt);
+static HRESULT bind(void *dev, Twin *t, int rt_set);
 
 #define REL(o) ((ULONG (*)(void *))VT(o)[2])(o)
 #define ADDREF(o) ((ULONG (*)(void *))VT(o)[1])(o)
@@ -57,6 +80,18 @@ void msaa_device(void *dev)
         dev_bb = o;
         REL(o);
     }
+#if PORT_D3D9_MSAA_BACKBUFFER
+    if (level && dev_ds && dev_bb) {
+        ADDREF(dev_bb);
+        want_rt = dev_bb;                       /* (what a new device has bound) */
+        host_rt = dev_bb;
+        Twin *t = twin_of(dev, dev_bb);
+        if (t) bind(dev, t, 1);
+        bb_dev = dev;
+    } else {
+        level = 0;
+    }
+#endif
 }
 
 static void twin_free(Twin *t)
@@ -107,6 +142,7 @@ void msaa_reset(void)
     if (want_ds) REL(want_ds);
     ms_ds = want_rt = want_ds = host_rt = NULL;
     bound = NULL;
+    bb_dev = NULL;
 }
 
 static void off_for_good(const char *what, HRESULT r)
@@ -118,7 +154,7 @@ static void off_for_good(const char *what, HRESULT r)
 /* the twin of a target drawn with the device's depth buffer, made on first use (NULL: none) */
 static Twin *twin_of(void *dev, void *rt)
 {
-    if (!level || rt == dev_bb) return NULL;
+    if (!level || (rt == dev_bb) != PORT_D3D9_MSAA_BACKBUFFER) return NULL;
     D3DSURFACE_DESC d, dd;
     desc_of(rt, &d);
     if (d.MultiSampleType != D3DMULTISAMPLE_NONE || !(d.Usage & D3DUSAGE_RENDERTARGET)) return NULL;
@@ -148,7 +184,7 @@ static Twin *twin_of(void *dev, void *rt)
         t->tex = tex;
         REL(tex);
     }
-    watch(t);
+    if (rt != dev_bb) watch(t);                 /* (the back buffer goes with the device: msaa_reset) */
     LOG(LOG_ALWAYS, "antialiasing %dx: target %ux%u (format %u)", level, d.Width, d.Height, d.Format);
     return t;
 }
@@ -185,8 +221,8 @@ static Twin *twin_with(void *rt)
    target set while the last pass's depth buffer is still bound is not taken as drawn with it). */
 static HRESULT bind(void *dev, Twin *t, int rt_set)
 {
-    void *rt = t ? t->ms : want_rt, *ds = t ? ms_ds : want_ds;
-    if (t != bound && overlay) overlay_set(dev, 0);
+    void *rt = t ? t->ms : want_rt, *ds = t && want_ds ? ms_ds : want_ds;
+    if (t != bound && overlay && !PORT_D3D9_MSAA_BACKBUFFER) overlay_set(dev, 0);
     if (!t) {                                   /* (drawn to without its twin: the twin's first) */
         Twin *o = twin_with(want_rt);
         if (o && o->dirty) resolve(dev, o);
@@ -204,6 +240,68 @@ static HRESULT bind(void *dev, Twin *t, int rt_set)
     }
     HRESULT r2 = ((HRESULT (*)(void *, void *))VT(dev)[39])(dev, ds);
     return rt_set ? r : r2;
+}
+
+/* before a present, before a picture of the frame is taken, and before the game reads the back buffer:
+   its twin resolved into it */
+void msaa_present(void)
+{
+    if (!PORT_D3D9_MSAA_BACKBUFFER || !level || !bb_dev) return;
+    Twin *t = twin_with(dev_bb);
+    if (t && t->dirty) resolve(bb_dev, t);
+}
+
+#if PORT_D3D9_MSAA_BACKBUFFER
+/* off for this device: the picture so far resolved, what the game asked for bound as it is, ours freed */
+static HRESULT backbuffer_off(void *dev, const char *why, int rt_set)
+{
+    LOG(LOG_ALWAYS, "antialiasing %dx: %s: off", level, why);
+    msaa_present();
+    if (overlay) overlay_set(dev, 0);
+    RECT sc;                                    /* (setting a target resets the scissor too) */
+    int keep = !rt_set && ((HRESULT (*)(void *, RECT *))VT(dev)[76])(dev, &sc) >= 0;
+    HRESULT r = bind(dev, NULL, rt_set);
+    if (keep) ((HRESULT (*)(void *, const RECT *))VT(dev)[75])(dev, &sc);
+    level = 0;
+    for (int i = 0; i < (int)(sizeof twins / sizeof *twins); i++)
+        if (twins[i].ms) twin_free(&twins[i]);
+    if (ms_ds) REL(ms_ds);
+    if (want_rt) REL(want_rt);
+    if (want_ds) REL(want_ds);
+    ms_ds = want_rt = want_ds = host_rt = NULL;
+    return r;
+}
+
+/* the target and depth buffer the game has bound, at the device */
+static HRESULT bind_backbuffer_mode(void *dev, int rt_set)
+{
+    int bb = want_rt == dev_bb;
+    if (bb && want_ds && want_ds != dev_ds)     /* (its samples can't match the twin's) */
+        return backbuffer_off(dev, "the back buffer drawn with a depth buffer of the game's own", rt_set);
+    return bind(dev, bb ? twin_of(dev, dev_bb) : NULL, rt_set);
+}
+#endif
+
+/* the game is about to write the surface itself (what: how) */
+void msaa_surface_write(void *surf, const char *what)
+{
+#if PORT_D3D9_MSAA_BACKBUFFER
+    if (level && bb_dev && surf && surf == dev_bb) backbuffer_off(bb_dev, what, 0);
+#else
+    (void)surf; (void)what;
+#endif
+}
+
+/* ... or to read it */
+void msaa_surface_read(void *surf)
+{
+    if (PORT_D3D9_MSAA_BACKBUFFER && surf && surf == dev_bb) msaa_present();
+}
+
+/* the vertices to come are in screen coordinates (an XYZRHW FVF), or not */
+void msaa_screen_space(void *dev, int on)
+{
+    if (PORT_D3D9_MSAA_BACKBUFFER && level && on != overlay) overlay_set(dev, on);
 }
 
 uint32_t msaa_render_state(uint32_t state, uint32_t value)
@@ -245,7 +343,7 @@ static void clear_ms_ds(void *dev, DWORD n, const D3DRECT *rects, DWORD flags, f
 HOSTFN(sp_IDirect3DDevice9_Clear, 7)
 {
     void *self = d3d_host(ARG(0));
-    if (bound && !(ARG(3) & D3DCLEAR_TARGET) && !overlay)
+    if (!PORT_D3D9_MSAA_BACKBUFFER && bound && !(ARG(3) & D3DCLEAR_TARGET) && !overlay)
         overlay_set(self, 1);
     if (log_mask & LOG_D3D) {
         static int n;
@@ -306,6 +404,11 @@ HOSTFN(sp_IDirect3DDevice9_SetRenderTarget, 3)
     if (!level || ARG(1) != 0 || !rt)           /* (off, more targets at once, or none: as asked) */
         return (uint32_t)((HRESULT (*)(void *, DWORD, void *))VT(self)[37])(self, ARG(1), rt);
     want(&want_rt, rt);
+#if PORT_D3D9_MSAA_BACKBUFFER
+    uint32_t rb = (uint32_t)bind_backbuffer_mode(self, 1);
+    bind_trace("SetRenderTarget", want_rt, want_ds);
+    return rb;
+#endif
     /* (the same target again, as the HUD does for each of its parts: its twin kept, unresolved) */
     Twin *t = bound && bound->orig == rt && want_ds == dev_ds ? bound : NULL;
 #if PORT_D3D9_MSAA_KEEP_DEPTH
@@ -339,7 +442,11 @@ HOSTFN(sp_IDirect3DDevice9_SetDepthStencilSurface, 2)
         bind_trace("SetDepthStencilSurface (no target set)", NULL, want_ds);
         return (uint32_t)((HRESULT (*)(void *, void *))VT(self)[39])(self, want_ds);
     }
+#if PORT_D3D9_MSAA_BACKBUFFER
+    uint32_t r = (uint32_t)bind_backbuffer_mode(self, 0);
+#else
     uint32_t r = (uint32_t)bind(self, want_ds && want_ds == dev_ds ? twin_of(self, want_rt) : NULL, 0);
+#endif
     bind_trace("SetDepthStencilSurface", want_rt, want_ds);
     return r;
 }
@@ -365,7 +472,7 @@ HOSTFN(sp_IDirect3DDevice9_GetDepthStencilSurface, 2)
     void *self = d3d_host(ARG(0));
     void *o = NULL;
     uint32_t r;
-    if (bound) {
+    if (bound && want_ds) {
         o = want_ds;
         ADDREF(o);
         r = 0;
@@ -385,4 +492,44 @@ HOSTFN(sp_IDirect3DDevice9_SetTexture, 3)
         for (int i = 0; i < (int)(sizeof twins / sizeof *twins); i++)
             if (twins[i].dirty && twins[i].tex == tex) { resolve(self, &twins[i]); break; }
     return (uint32_t)((HRESULT (*)(void *, DWORD, void *))VT(self)[65])(self, ARG(1), tex);
+}
+
+/* the copies and fills that may reach the back buffer (msaa_surface_read, msaa_surface_write) */
+static uint32_t copied(const char *what, HRESULT r)
+{
+    if (r < 0 && (uint32_t)r != 0x8876086au) LOG(LOG_D3D, "IDirect3DDevice9::%s -> %08x", what, (unsigned)r);
+    return (uint32_t)r;
+}
+
+HOSTFN(sp_IDirect3DDevice9_UpdateSurface, 5)
+{
+    void *self = d3d_host(ARG(0)), *src = d3d_host_or_null(ARG(1)), *dst = d3d_host_or_null(ARG(3));
+    msaa_surface_write(dst, "UpdateSurface into the back buffer");
+    return copied("UpdateSurface", ((HRESULT (*)(void *, void *, const RECT *, void *, const POINT *))VT(self)[30])(
+        self, src, (const RECT *)(uintptr_t)ARG(2), dst, (const POINT *)(uintptr_t)ARG(4)));
+}
+
+HOSTFN(sp_IDirect3DDevice9_GetRenderTargetData, 3)
+{
+    void *self = d3d_host(ARG(0)), *src = d3d_host_or_null(ARG(1));
+    msaa_surface_read(src);
+    return copied("GetRenderTargetData", ((HRESULT (*)(void *, void *, void *))VT(self)[32])(
+        self, src, d3d_host_or_null(ARG(2))));
+}
+
+HOSTFN(sp_IDirect3DDevice9_StretchRect, 6)
+{
+    void *self = d3d_host(ARG(0)), *src = d3d_host_or_null(ARG(1)), *dst = d3d_host_or_null(ARG(3));
+    msaa_surface_read(src);
+    msaa_surface_write(dst, "StretchRect into the back buffer");
+    return copied("StretchRect", ((HRESULT (*)(void *, void *, const RECT *, void *, const RECT *, D3DTEXTUREFILTERTYPE))VT(self)[34])(
+        self, src, (const RECT *)(uintptr_t)ARG(2), dst, (const RECT *)(uintptr_t)ARG(4), (D3DTEXTUREFILTERTYPE)ARG(5)));
+}
+
+HOSTFN(sp_IDirect3DDevice9_ColorFill, 4)
+{
+    void *self = d3d_host(ARG(0)), *surf = d3d_host_or_null(ARG(1));
+    msaa_surface_write(surf, "ColorFill of the back buffer");
+    return copied("ColorFill", ((HRESULT (*)(void *, void *, const RECT *, D3DCOLOR))VT(self)[35])(
+        self, surf, (const RECT *)(uintptr_t)ARG(2), (D3DCOLOR)ARG(3)));
 }

@@ -48,6 +48,14 @@ static const uint32_t vs_relative[] = {
     OP(2,4), D(TEX,0,15), S(C,0) | 0x2000, Y(T,0), S(C,200), END
 };
 
+/* dst (1, a.y * b.y, a.z, b.w), as a light's distance terms use it */
+static const uint32_t vs_dst[] = {
+    VS20, DCL(0,V,0),
+    OP(17,3), D(R,0,15), S(V,0), S(C,3),
+    OP(9,3), D(TEX,0,1), S(R,0), S(C,4),            /* dp4 */
+    OP(1,2), D(RAST,0,15), S(V,0), END
+};
+
 static const uint32_t ps_math[] = {
     PS20, DCL(0,V,1), DCL(0,T,0),
     OP(81,5), D(C,1,15), 0x40000000, 0x3e800000, 0xbf000000, 0,
@@ -69,6 +77,30 @@ static const uint32_t ps_tex[] = {
     OP(65,1), D(T,5,15),
     OP(4,4), D(R,3,15), S(R,0), S(R,1), S(R,2),
     OP(1,2), D(OC,0,15), S(R,3), END
+};
+
+/* shader model 1.4 (its instructions carry no length): a bumped reflection as games write it: the normal
+   turned by three coordinates, the reflected ray looked up in the second phase, a co-issued pair */
+#define PS14V 0xffff0104u
+#define DW(t,n) (D(t,n,0xf4) | (10u << 24))         /* t_dw.xyw */
+#define BX2 (4u << 24)
+static const uint32_t ps14_reflect[] = {
+    PS14V, 66, D(R,0,15), S(T,0), 64, D(R,1,7), S(T,1), 64, D(R,2,7), S(T,2), 64, D(R,3,7), S(T,3),
+    66, D(R,4,15), S(T,4),
+    8, D(R,5,1), S(R,1), S(R,0) | BX2, 8, D(R,5,2), S(R,2), S(R,0) | BX2, 8, D(R,5,4), S(R,3), S(R,0) | BX2,
+    8, D(R,3,7) | (1u << 24), S(R,5), S(R,4) | BX2, 5, D(R,3,7), S(R,5), S(R,3),
+    4, D(R,2,7), S(R,4) | (5u << 24), S(R,5), S(R,3),
+    0xfffd, 66, D(R,3,15), S(R,2),
+    5, D(R,0,7), S(R,3), S(C,0), 1 | (1u << 30), D(R,0,8), W(C,0), END
+};
+static const uint32_t ps14_proj[] = {               /* projected; every sampler; an out-of-range def; cnd by component */
+    PS14V, 81, D(C,2,15), 0x40000000, 0xc0000000, 0x3f000000, 0x3f800000,
+    66, D(R,0,15), S(T,0), 66, D(R,2,15), DW(T,2), 66, D(R,5,15), D(T,5,0xa4) | (9u << 24),
+    80, D(R,1,15), S(R,0), S(R,2), S(C,2), 5, D(R,0,15), S(R,1), S(R,5), 5, D(R,0,15), S(R,0), S(V,1), END
+};
+static const uint32_t ps14_rest[] = {               /* bem, texkill of a temporary, texdepth */
+    PS14V, 66, D(R,1,15), S(T,1), 64, D(R,2,7), S(T,0), 89, D(R,2,3), S(R,2), S(R,1) | BX2,
+    0xfffd, 66, D(R,0,15), S(R,2), 65, D(R,1,15), 64, D(R,5,7), S(T,3), 87, D(R,5,15), END
 };
 
 static const uint32_t ps_flow[] = {
@@ -127,7 +159,7 @@ static const VkShaderMeta *check(const char *name, const uint32_t *code, size_t 
 {
     const VkShaderMeta *m = vk_spv_compile(code, n, ++id);
     assert(m && m == vk_spv_find(id) && m->words[0] == 0x07230203);
-    assert(m->major == 2 && m->minor == (code[0] & 255) && m->flags == flags);
+    assert(m->major == ((code[0] >> 8) & 255) && m->minor == (code[0] & 255) && m->flags == flags);
     for (int v = RAW; v <= FC2; v++) save(m, name, v);
     return m;
 }
@@ -171,12 +203,25 @@ int main(void)
     assert(m->ndef == 1 && m->defs[0].reg == 120 && m->defs[0].v[1] == 0xbf800000);
     m = CHECK(vs_relative, VK_SH_RELATIVE);
     assert(m->inputs == 5 && m->cmax == VK_VS_CONSTS && m->ndef == 1 && m->defs[0].reg == 200);
+    m = CHECK(vs_dst, 0);
+    assert(m->inputs == 1 && m->cmax == 5);
     m = CHECK(ps_math, VK_SH_PIXEL | VK_SH_DEPTH | VK_SH_KILL);
     assert(m->cmax == 32 && !m->samplers && m->ndef == 1 && m->defs[0].v[0] == 0x40000000);
     m = CHECK(ps_tex, VK_SH_PIXEL | VK_SH_KILL);
     assert(m->samplers == 0x89 && m->kinds == (1 | (2 << 6) | (3 << 14)) && !m->proj);
     m = CHECK(ps_flow, VK_SH_PIXEL);
     assert(!m->ndef && m->cmax == 4);
+    m = CHECK(ps14_reflect, VK_SH_PIXEL);
+    assert(m->samplers == 0x19 && !m->proj && !m->kinds && m->cmax == 1);
+    m = CHECK(ps14_proj, VK_SH_PIXEL);
+    assert(m->samplers == 0x25 && !m->proj && m->ndef == 1);
+    m = CHECK(ps14_rest, VK_SH_PIXEL | VK_SH_DEPTH | VK_SH_KILL);
+    assert(m->samplers == 0x3);
+    REJECT(PS14V, 66, D(R,0,15), END);                      /* texld with no source, from t6, to t0 */
+    REJECT(PS14V, 66, D(R,0,15), S(T,6), END);
+    REJECT(PS14V, 66, D(T,0,15), S(T,0), END);
+    REJECT(PS14V, 89, D(R,4,3), S(R,2), S(R,1), END);       /* bem past stage 3 */
+    REJECT(0xffff0103u, 0xfffd, END);                       /* phase before 1.4 */
     limits();
     REJECT(PS20, OP(81,5), D(C,1,15), 0, 1);
     REJECT(VS20, OP(31,1), 0x80000000, END);

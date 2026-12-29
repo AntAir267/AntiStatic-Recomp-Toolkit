@@ -90,16 +90,19 @@ static void stock_init(void)
     stock[19] = obj_new(O_PEN);                      /* DC_PEN */
 }
 
-/* each window's DC (GetDC/BeginPaint): one per window, kept */
+/* each window's DC (GetDC/BeginPaint): one per window, kept, and one for the whole screen (GetDC(NULL)) */
 uint32_t gdi_window_dc(uint32_t hwnd)
 {
     stock_init();
+    if (!hwnd) hwnd = 0xffffffffu;      /* the screen, under the name it is kept by (0 was never found again: a game
+                                           asking every frame ran out of objects) */
     for (int i = 1; i < MAXOBJ; i++)
         if (objs[i].type == O_DC && objs[i].hwnd == hwnd)
             return HBASE + 4u * i;
     uint32_t h = obj_new(O_DC);
     Obj *d = obj(h);
-    d->hwnd = hwnd ? hwnd : 0xffffffffu;
+    if (!d) return 0;
+    d->hwnd = hwnd;
     dc_defaults(d);
     return h;
 }

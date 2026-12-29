@@ -4,15 +4,15 @@
    Direct3D 9: DXVK's TranslateVertexShader8) becomes SPIR-V here, once per bytecode hash.
    This is etm-native's tools/d3d2spv.py (its compiler: shader model 1-3 to SPIR-V as DXVK 3.1.1's
    dxbc-spirv converts them, so the pictures match DXVK's) written in C for vs_1_0 and vs_1_1,
-   ps_1_0 to ps_1_3 and shader model 2. The meaning of each instruction follows DXVK, as d3d2spv.py's notes
+   ps_1_0 to ps_1_4 and shader model 2. The meaning of each instruction follows DXVK, as d3d2spv.py's notes
    record: "legacy" multiplies (0 x anything = 0) in mul, mad, the dot products and matrices, lrp; rsq
    and log of |x|; ps_1_x constants clamped to [-1, 1]; vertex colour outputs clamped to [0, 1]; ps_1_x
    co-issued pairs read their sources before either writes; DXVK's multiply-add fusion (an add of a
    multiply's single-use result becomes an Fma); dot products as a chain of Fmas kept precise; the
    fog and the alpha test at the end of a pixel shader; float controls as DXVK asks (vk_d3d9.c
    module_get keeps what the device has). The interface is runtime/vk_abi.h's.
-   Not here (logged; draws with such a shader are skipped): ps_1_4, texbeml, texreg2ar/gb, texm3x3 (the
-   matrix alone; texm3x3pad, tex, spec and vspec are done), texm3x2depth, dst, relative addressing in
+   Not here (logged; draws with such a shader are skipped): texbeml, texreg2ar/gb, texm3x3 (the
+   matrix alone; texm3x3pad, tex, spec and vspec are done), texm3x2depth, relative addressing in
    pixel shaders, the shadow filter (a depth compare takes one sample). For model 2, as in
    d3d2spv.py, just oC0 and oDepth, s0-s7, and rep (defi) and ifc/else as flow control. */
 #define _GNU_SOURCE
@@ -21,6 +21,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+#include <fcntl.h>
 #include "vk_abi.h"
 #include "runtime.h"
 
@@ -249,7 +258,7 @@ enum { O_NOP = 0, O_MOV, O_ADD, O_SUB, O_MAD, O_MUL, O_RCP, O_RSQ, O_DP3, O_DP4,
        O_LIT, O_DST, O_LRP, O_FRC, O_M4X4, O_M4X3, O_M3X4, O_M3X3, O_M3X2, O_DCL = 31, O_POW, O_CRS, O_SGN, O_ABS, O_NRM,
        O_SINCOS, O_REP, O_ENDREP, O_IF, O_IFC, O_ELSE, O_ENDIF, O_MOVA = 46, O_DEFB, O_DEFI, O_TEXCOORD = 64,
        O_TEXKILL, O_TEX, O_TEXBEM, O_TEXBEML, O_TEXM3X2PAD = 71, O_TEXM3X2TEX, O_EXPP = 78, O_LOGP, O_CND, O_DEF,
-       O_CMP = 88, O_DP2ADD = 90 };
+       O_TEXDEPTH = 87, O_CMP, O_BEM, O_DP2ADD, O_PHASE = 0xfffd };
 
 /* (opcode: has a destination, sources) */
 static int op_info(int op, int major, int *has_dst, int *nsrc)
@@ -265,14 +274,14 @@ static int op_info(int op, int major, int *has_dst, int *nsrc)
             *nsrc = op == O_IFC ? 2 : op == O_REP || op == O_IF;
             return 1;
         }
-        if (op == O_TEXCOORD || (op >= O_TEXBEM && op < O_EXPP)) return 0;
+        if (op == O_TEXCOORD || (op >= O_TEXBEM && op < O_EXPP) || op == O_TEXDEPTH || op == O_BEM) return 0;
     }
     static const struct { int op, d, s; } t[] = {
         {0, 0, 0}, {1, 1, 1}, {2, 1, 2}, {3, 1, 2}, {4, 1, 3}, {5, 1, 2}, {6, 1, 1}, {7, 1, 1}, {8, 1, 2}, {9, 1, 2},
         {10, 1, 2}, {11, 1, 2}, {12, 1, 2}, {13, 1, 2}, {14, 1, 1}, {15, 1, 1}, {16, 1, 1}, {17, 1, 2}, {18, 1, 3},
         {19, 1, 1}, {20, 1, 2}, {21, 1, 2}, {22, 1, 2}, {23, 1, 2}, {24, 1, 2}, {46, 1, 1}, {64, 1, 0}, {65, 1, 0},
         {66, 1, 0}, {67, 1, 1}, {68, 1, 1}, {69, 1, 1}, {70, 1, 1}, {71, 1, 1}, {72, 1, 1}, {73, 1, 1}, {74, 1, 1},
-        {76, 1, 2}, {77, 1, 1}, {78, 1, 1}, {79, 1, 1}, {80, 1, 3}, {88, 1, 3}, {90, 1, 3}};
+        {76, 1, 2}, {77, 1, 1}, {78, 1, 1}, {79, 1, 1}, {80, 1, 3}, {87, 1, 0}, {88, 1, 3}, {89, 1, 2}, {90, 1, 3}};
     for (size_t i = 0; i < sizeof t / sizeof *t; i++)
         if (t[i].op == op) { *has_dst = t[i].d; *nsrc = t[i].s; return 1; }
     return 0;
@@ -326,6 +335,9 @@ typedef struct {
     int ndeferred, defer;
 } Sh;
 
+/* ps_1_4: t0-t5 are the coordinates themselves (ps_1_0-1_3's texture registers are temporaries), texld and
+   texcrd name their source, the destination's number is the sampler; two phases (a marker only) */
+#define PS14(s) ((s)->ps && (s)->major == 1 && (s)->minor == 4)
 #define FAIL(s, ...) do { if (!(s)->m.err[0]) snprintf((s)->m.err, sizeof (s)->m.err, __VA_ARGS__); } while (0)
 
 /* The register files available to shader model 2 (including the longer ps_2_x programs).
@@ -664,7 +676,8 @@ static Val src_raw(Sh *s, const Src *x)
     case R_CONST: return const_load(s, x->num, x->rel);
     case R_INPUT: return s->ps ? ps_input(s, R_INPUT, x->num) : vs_input(s, x->num);
     case R_ADDR_TEX:
-        if (s->ps && s->major == 2) return texcoord_in(s, x->num);
+        if (PS14(s) && x->num > 5) { FAIL(s, "source register t%d", x->num); return c4(s, 0, 0, 0, 0); }
+        if (s->ps && (s->major == 2 || s->minor == 4)) return texcoord_in(s, x->num);
         if (s->ps) return load_reg(s, R_ADDR_TEX, x->num);  /* (ps_1_x's texture register: a temp) */
         FAIL(s, "a0 as a source");
         return c4(s, 0, 0, 0, 0);
@@ -676,9 +689,14 @@ static Val src_raw(Sh *s, const Src *x)
 static Val src(Sh *s, const Src *x, int n)
 {
     Val v = src_raw(s, x);
+    int mod = x->mod;
+    if (PS14(s) && (mod == 9 || mod == 10)) {   /* _dz, _dw: all of it over its z or w, before the swizzle (DXVK's sm3_converter.cpp) */
+        v = sv_fdiv(s, v, extract(s, v, mod == 9 ? 2 : 3));
+        mod = 0;
+    }
     int ident = x->swz[0] == 0 && x->swz[1] == 1 && x->swz[2] == 2 && x->swz[3] == 3;
     if (n < 4 || !ident) v = shuffle(s, v, x->swz, n);
-    switch (x->mod) {
+    switch (mod) {
     case 0: break;
     case 1: v = neg(s, v); break;
     case 2: v = sub(s, v, cf(s, 0.5f)); break;
@@ -699,7 +717,7 @@ static void write_dst(Sh *s, const Dst *d, Val v)
     switch (d->typ) {
     case R_TEMP: store_reg(s, reg(s, R_TEMP, d->num), v, d->mask); return;
     case R_ADDR_TEX:
-        if (s->ps && s->major == 1) { store_reg(s, reg(s, R_ADDR_TEX, d->num), v, d->mask); return; }
+        if (s->ps && s->major == 1 && s->minor < 4) { store_reg(s, reg(s, R_ADDR_TEX, d->num), v, d->mask); return; }
         break;
     case R_COLOROUT: case R_DEPTHOUT:
         if (s->ps && s->major == 2) {
@@ -1014,7 +1032,7 @@ static void texkill(Sh *s, const Ins *i)
     Mod *m = &s->m;
     s->kills = 1;
     Val v, mn = {0, 0, 0};
-    if (s->major == 1) v = texcoord_in(s, i->dst.num);
+    if (s->major == 1 && s->minor < 4) v = texcoord_in(s, i->dst.num);
     else if (i->dst.typ == R_TEMP) v = load_reg(s, R_TEMP, i->dst.num);
     else v = ps_input(s, i->dst.typ, i->dst.num);
     int have = 0;
@@ -1230,6 +1248,12 @@ static void instr(Sh *s, const Ins *i)
         result(s, i, construct(s, c, 4));
         return;
     }
+    case O_DST: {       /* distance vector: 1, a.y * b.y, a.z, b.w */
+        Val a = S(0), b = S(1);
+        Val c[4] = {cf(s, 1), mul(s, extract(s, a, 1), extract(s, b, 1), 0), extract(s, a, 2), extract(s, b, 3)};
+        result(s, i, construct(s, c, 4));
+        return;
+    }
     case O_TEX: {
         if (!s->ps) { FAIL(s, "vertex texture"); return; }
         if (s->major == 2) {
@@ -1246,17 +1270,45 @@ static void instr(Sh *s, const Ins *i)
             return;
         }
         int sl = i->dst.num;
+        if (PS14(s)) {      /* (D3DTTFF_PROJECTED is for ps_1_0-1_3's tex alone: _dz and _dw project here) */
+            if (i->nsrc != 1 || i->dst.typ != R_TEMP || sl > 5) { FAIL(s, "texld operands"); return; }
+            result(s, i, sample(s, sl, S(0), 0));
+            return;
+        }
         Val coord = project(s, sl, texcoord_in(s, sl));
         result(s, i, sample(s, sl, coord, 0));
         return;
     }
     case O_TEXCOORD: {
+        if (PS14(s)) {      /* texcrd: neither clamped nor given a w of 1 */
+            if (i->nsrc != 1) { FAIL(s, "texcrd operands"); return; }
+            result(s, i, S(0));
+            return;
+        }
         Val t = saturate(s, texcoord_in(s, i->dst.num));
         Val c[4] = {extract(s, t, 0), extract(s, t, 1), extract(s, t, 2), cf(s, 1)};
         result(s, i, construct(s, c, 4));
         return;
     }
     case O_TEXKILL: texkill(s, i); return;
+    case O_TEXDEPTH: {      /* the depth: r5.x / r5.y (as DXVK divides, a y of 0 too) */
+        if (!PS14(s) || i->dst.typ != R_TEMP) { FAIL(s, "texdepth"); return; }
+        Val r = load_reg(s, R_TEMP, i->dst.num);
+        s->depth = 1;
+        store_reg(s, reg(s, R_DEPTHOUT, 0), splat(s, sv_fdiv(s, extract(s, r, 0), extract(s, r, 1)), 4), 15);
+        return;
+    }
+    case O_BEM: {           /* dst.xy = the first source + the second through the stage's bump matrix (as texbem below) */
+        int sl = i->dst.num;
+        if (!PS14(s) || i->nsrc != 2 || sl >= 4) { FAIL(s, "bem"); return; }
+        Val a = S(0), t = S(1), mat = extra(s, 2 + sl);
+        Val tx = extract(s, t, 0), ty = extract(s, t, 1);
+        Val u = mad(s, extract(s, mat, 2), ty, mad(s, extract(s, mat, 0), tx, extract(s, a, 0), 0), 0);
+        Val v = mad(s, extract(s, mat, 3), ty, mad(s, extract(s, mat, 1), tx, extract(s, a, 1), 0), 0);
+        Val c[4] = {u, v, extract(s, a, 2), extract(s, a, 3)};
+        result(s, i, construct(s, c, 4));
+        return;
+    }
     case O_TEXBEM: {
         int sl = i->dst.num;
         if (sl >= 4) { FAIL(s, "texbem stage %d", sl); return; }
@@ -1487,7 +1539,7 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
     s->ps = v >> 16 == 0xffff;
     s->major = (int)((v >> 8) & 0xff), s->minor = (int)(v & 0xff);
     if ((v >> 16 != 0xfffe && !s->ps) ||
-        !((s->major == 1 && (!s->ps || s->minor < 4)) || (s->major == 2 && s->minor <= 1))) {
+        !((s->major == 1 && (!s->ps || s->minor <= 4)) || (s->major == 2 && s->minor <= 1))) {
         FAIL(s, "%s_%d_%d", s->ps ? "ps" : "vs", s->major, s->minor); return NULL;
     }
     wpush(&m->caps, 1);                                  /* Shader */
@@ -1503,7 +1555,7 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
         else if (op == O_DEF) n = 5;
         else for (n = 0; k + 1 + n < ntok && (code[k + 1 + n] & 0x80000000u); n++) ;
         if (n > ntok - k - 1) { FAIL(s, "truncated opcode %u", op); return NULL; }
-        if (op == 0xfffe) { k += 1 + n; continue; }
+        if (op == 0xfffe || (op == O_PHASE && PS14(s))) { k += 1 + n; continue; }
         Ins *i = &s->prog[s->nprog++];
         i->op = (int)op;
         i->co = (t >> 30) & 1;
@@ -1568,7 +1620,16 @@ static uint32_t *compile(Sh *s, const uint32_t *code, uint32_t ntok, uint32_t *n
             if (s->major == 2)
                 for (int j = 0; j < s->ndefs; j++)
                     if (s->defs[j].num == i->dst.num) { FAIL(s, "duplicate definition c%d", i->dst.num); return NULL; }
-            if (s->ndefs < limit) s->defs[s->ndefs++] = (Def){i->dst.typ, i->dst.num, c_vecb(m, i->raw + 1, 4)};
+            uint32_t bits[4];
+            memcpy(bits, i->raw + 1, 16);
+            if (s->ps && s->major == 1)         /* (ps_1_x's constants are held to -1..1, defined ones too: DXVK's sm3_resources.cpp) */
+                for (int c = 0; c < 4; c++) {
+                    float f;
+                    memcpy(&f, &bits[c], 4);
+                    f = f > 1.0f ? 1.0f : f < -1.0f ? -1.0f : f;
+                    memcpy(&bits[c], &f, 4);
+                }
+            if (s->ndefs < limit) s->defs[s->ndefs++] = (Def){i->dst.typ, i->dst.num, c_vecb(m, bits, 4)};
             if (i->dst.typ == R_CONST && s->ndefl < limit) {
                 s->defl[s->ndefl].reg = (uint32_t)i->dst.num;
                 memcpy(s->defl[s->ndefl].v, i->raw + 1, 16);
@@ -1696,7 +1757,7 @@ const VkShaderMeta *vk_spv_find(uint64_t hash)
    the game loads, not at their first draw, and the compiler does not run again. The file is tagged with
    the compiler's build (VK_SPV_BUILD: this file's hash, from the Makefile): another build's entries are
    not read. <PORT_ENV>_VK_SPIRV_CACHE=0: neither read nor written. */
-#define SPV_MAGIC "BALSPV01"
+#define SPV_MAGIC "BALSPV02"             /* (02: a checksum in each record) */
 #ifndef VK_SPV_BUILD
 #define VK_SPV_BUILD 0u
 #endif
@@ -1717,9 +1778,41 @@ static void reg_add(uint64_t hash, VkShaderMeta *mt)
 typedef struct {
     uint64_t hash;
     uint8_t major, minor, flags, pad;
-    uint32_t inputs, samplers, kinds, proj, cmax, ndef, nwords;
+    uint32_t inputs, samplers, kinds, proj, cmax, ndef, nwords, sum, zero;     /* (48 bytes, no padding: every byte is written and summed) */
 } SpvRec;
+_Static_assert(sizeof(SpvRec) == 48, "SpvRec has padding");
+/* over the whole record: a garbled one handed to the driver could stop the game at every start */
+static uint32_t spv_sum(const SpvRec *r, const VkShaderDef *d, const uint32_t *w)
+{
+    SpvRec k = *r;
+    uint32_t h = 2166136261u;
+    k.sum = 0;
+    for (size_t i = 0; i < sizeof k / 4; i++) h = (h ^ ((const uint32_t *)(const void *)&k)[i]) * 16777619u;
+    for (size_t i = 0; i < r->ndef * sizeof *d / 4; i++) h = (h ^ ((const uint32_t *)(const void *)d)[i]) * 16777619u;
+    for (uint32_t i = 0; i < r->nwords; i++) h = (h ^ w[i]) * 16777619u;
+    return h;
+}
+/* ONE RUNNING COPY WRITES THE FILE: the one that gets <file>.lock at its start, before it reads, kept until it
+   ends. Another copy reads the file and saves nothing. (Two adding at the end write into each other's
+   records: DXVK's Linux shader cache did, and std::bad_alloc stopped every later start.) */
+static int spv_writer(const char *path)
+{
+    static int lock = -2;                   /* -2: not tried yet, -1: another copy has it (or no lock can be had) */
+    if (lock != -2) return lock >= 0;
+    char p[1300];
+    snprintf(p, sizeof p, "%s.lock", path);
+#ifdef _WIN32
+    lock = _sopen(p, _O_RDWR | _O_CREAT | _O_NOINHERIT, _SH_DENYRW, _S_IREAD | _S_IWRITE);
+#else
+    lock = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) != 0) { close(lock); lock = -1; }
+#endif
+    if (lock < 0) { lock = -1; LOG(LOG_ALWAYS, "vulkan renderer: %s is in use by another copy: new shaders are not saved", path); }
+    return lock >= 0;
+}
 static int spv_loaded;
+static int spv_on_disk;                 /* (reg_lock) the registry's first this many are in the file, in order */
+static long spv_end;                    /* where the last of them ends (bytes past it: a record cut short) */
 
 /* at the start (vk_d3d9.c, before the listed pipelines are made): the saved shaders into the registry */
 void vk_spv_load(void)
@@ -1727,6 +1820,7 @@ void vk_spv_load(void)
     if (spv_loaded++ || !spv_cache_on()) return;
     char path[1200];
     snprintf(path, sizeof path, "%s/vk_spirv.bin", user_dir);
+    if (user_dir[0]) spv_writer(path);
     FILE *f = fopen(path, "rb");
     if (!f) return;
     char magic[8];
@@ -1744,7 +1838,8 @@ void vk_spv_load(void)
         VkShaderMeta *mt = calloc(1, sizeof *mt);
         VkShaderDef *d = r.ndef ? malloc(r.ndef * sizeof *d) : NULL;
         uint32_t *w = malloc(r.nwords * 4u);
-        if ((r.ndef && fread(d, sizeof *d, r.ndef, f) != r.ndef) || fread(w, 4, r.nwords, f) != r.nwords) {
+        if ((r.ndef && fread(d, sizeof *d, r.ndef, f) != r.ndef) || fread(w, 4, r.nwords, f) != r.nwords ||
+            spv_sum(&r, d, w) != r.sum) {
             free(mt); free(d); free(w);
             break;
         }
@@ -1756,29 +1851,47 @@ void vk_spv_load(void)
         reg_add(r.hash, mt);
         got++;
     }
+    if (got == n && (uint32_t)nreg_e == n && (spv_end = ftell(f)) > 0) spv_on_disk = nreg_e;      /* (the file whole: later ones are added to it) */
     pthread_mutex_unlock(&reg_lock);
     fclose(f);
     LOG(LOG_ALWAYS, "vulkan renderer: %u saved shaders read (%s)", got, path);
 }
 
-/* (under reg_lock) the registry written out, when a new shader was compiled */
+static int spv_write(FILE *f, const VkShaderMeta *m)
+{
+    SpvRec r = {m->hash, m->major, m->minor, m->flags, 0, m->inputs, m->samplers, m->kinds, m->proj, m->cmax, m->ndef, m->nwords, 0, 0};
+    r.sum = spv_sum(&r, m->defs, m->words);
+    return fwrite(&r, sizeof r, 1, f) == 1 && (!m->ndef || fwrite(m->defs, sizeof *m->defs, m->ndef, f) == m->ndef) &&
+           fwrite(m->words, 4, m->nwords, f) == m->nwords;
+}
+
+/* (under reg_lock) a new shader was compiled: added at the file's end, the count at the start after it (a
+   record cut short is never counted). The whole file only the first time, or when adding failed. (Every
+   shader wrote it all: Vampire: Bloodlines' 1,190, 30 MB, came to about 18 GB on a first load.) */
 static void spv_save_locked(void)
 {
     if (!spv_cache_on() || !user_dir[0]) return;
     char path[1200], tmp[1300];
     snprintf(path, sizeof path, "%s/vk_spirv.bin", user_dir);
+    if (!spv_writer(path)) return;
+    uint32_t build = (uint32_t)VK_SPV_BUILD, n = (uint32_t)nreg_e;
+    if (spv_on_disk > 0 && spv_on_disk <= nreg_e) {
+        FILE *f = fopen(path, "r+b");
+        int ok = f && fseek(f, spv_end, SEEK_SET) == 0;
+        for (int i = spv_on_disk; ok && i < nreg_e; i++) ok = spv_write(f, reg_e[i].meta);
+        long at = ok ? ftell(f) : -1;
+        ok = ok && at > 0 && fflush(f) == 0 && fseek(f, 12, SEEK_SET) == 0 && fwrite(&n, 4, 1, f) == 1;
+        if (f && fclose(f) != 0) ok = 0;
+        if (ok) { spv_on_disk = nreg_e; spv_end = at; return; }
+    }
+    spv_on_disk = 0;
     snprintf(tmp, sizeof tmp, "%s.new", path);
     FILE *f = fopen(tmp, "wb");
     if (!f) return;
-    uint32_t build = (uint32_t)VK_SPV_BUILD, n = (uint32_t)nreg_e;
     int ok = fwrite(SPV_MAGIC, 8, 1, f) == 1 && fwrite(&build, 4, 1, f) == 1 && fwrite(&n, 4, 1, f) == 1;
-    for (int i = 0; ok && i < nreg_e; i++) {
-        const VkShaderMeta *m = reg_e[i].meta;
-        SpvRec r = {m->hash, m->major, m->minor, m->flags, 0, m->inputs, m->samplers, m->kinds, m->proj, m->cmax, m->ndef, m->nwords};
-        ok = fwrite(&r, sizeof r, 1, f) == 1 && (!m->ndef || fwrite(m->defs, sizeof *m->defs, m->ndef, f) == m->ndef) &&
-             fwrite(m->words, 4, m->nwords, f) == m->nwords;
-    }
-    if (fclose(f) == 0 && ok) rename(tmp, path);
+    for (int i = 0; ok && i < nreg_e; i++) ok = spv_write(f, reg_e[i].meta);
+    long at = ok ? ftell(f) : -1;
+    if (fclose(f) == 0 && ok && rename(tmp, path) == 0) { spv_on_disk = nreg_e; spv_end = at; }
     else remove(tmp);
 }
 

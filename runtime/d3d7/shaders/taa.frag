@@ -4,7 +4,9 @@
    depth: debug views of the scene image's inputs), w the scene's colour image (debug views). uv:
    the target's pixel -> the source's UV (scale, offset). q (vk.c "colour precision"): x the
    dither's blue-noise pattern for a 16-bit scene going into the 8-bit back buffer (-1: none), y 1:
-   the source's alpha (the 16-bit scene without FSR 2), else 1. z 4: FXAA (fxaa()) on the way, the source the target's size. */
+   the source's alpha (the 16-bit scene without FSR 2), else 1; z the scene's depth
+   texture + 1, w its sampler: written as the copy's own depth, for a back buffer that already holds something the scene
+   can be in front of (the in-car mirrors' glass); 0: depth 1, behind all of it. z 4: FXAA (fxaa()) on the way, the source the target's size. */
 #version 450
 #extension GL_EXT_nonuniform_qualifier : require
 layout(set = 0, binding = 0) uniform texture2D textures[];
@@ -106,6 +108,12 @@ vec4 fxaa(vec2 uv)
 void main()
 {
     vec2 uv = gl_FragCoord.xy * pc.uv.xy + pc.uv.zw;
+    gl_FragDepth = 1.0;
+    if (pc.q.z > 0) {
+        /* (2% further than it is: what lies on the glass, like its frame, stays behind it at any render size) */
+        float d = textureLod(sampler2D(textures[pc.q.z - 1], samplers[pc.q.w]), uv, 0.0).r;
+        gl_FragDepth = d + (1.0 - d) * 0.02;
+    }
     vec4 s = pc.idx.z == 4 ? fxaa(uv) : textureLod(sampler2D(textures[pc.idx.x], samplers[pc.idx.y]), uv, 0.0);
     if (pc.idx.z == 0 && pc.k.y > 0.0)
         s.rgb = sharpen(s.rgb);

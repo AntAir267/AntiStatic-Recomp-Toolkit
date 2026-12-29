@@ -919,6 +919,18 @@ API(USER32, GetWindowRect, 2)
     return 1;
 }
 
+/* the client area of one of the program's windows (the Direct3D 9 bridge's windowed 0 x 0) */
+int window_client_size(uint32_t hwnd, int *w, int *h)
+{
+    Win *win = win_of(hwnd);
+    int32_t cw, ch;
+    if (!win) return 0;
+    client_size(win, &cw, &ch);
+    *w = cw;
+    *h = ch;
+    return cw > 0 && ch > 0;
+}
+
 API(USER32, GetClientRect, 2)
 {
     Win *w = win_of(ARG(0));
@@ -1071,11 +1083,17 @@ void win_post(uint32_t hwnd, uint32_t msg, uint32_t wp, uint32_t lp) { queue_put
 static int32_t cursor_x = PORT_CURSOR_START_X, cursor_y = PORT_CURSOR_START_Y;
 void post_message(uint32_t msg, uint32_t wparam, uint32_t lparam);
 
-/* the mouse at a point of the game's screen: the cursor position and WM_MOUSEMOVE */
+static void origin_of(uint32_t h, int32_t *x, int32_t *y);
+static uint32_t input_hwnd(void);
+
+/* the mouse at a point of the game's picture (its window's client area, which a windowed game centres
+   on the desktop: Vampire: Bloodlines): the cursor position (screen) and WM_MOUSEMOVE (client) */
 void host_mouse_at(int x, int y)
 {
-    cursor_x = x;
-    cursor_y = y;
+    int32_t ox, oy;
+    origin_of(input_hwnd(), &ox, &oy);
+    cursor_x = x + ox;
+    cursor_y = y + oy;
     post_message(0x0200, 0, ((uint32_t)y << 16) | ((uint32_t)x & 0xffff));
 }
 
@@ -1083,14 +1101,45 @@ void host_mouse_at(int x, int y)
 void host_mouse_button(int b, int down)
 {
     static const uint32_t msgs[3][2] = {{0x0202, 0x0201}, {0x0205, 0x0204}, {0x0208, 0x0207}};
+    int32_t ox, oy;
+    origin_of(input_hwnd(), &ox, &oy);
     if (b >= 0 && b < 3)
-        post_message(msgs[b][down != 0], down && b == 0 ? 1u : 0u,
-                     ((uint32_t)cursor_y << 16) | ((uint32_t)cursor_x & 0xffff));
+        post_message(msgs[b][down != 0], 0,     /* (the held buttons: post_message) */
+                     ((uint32_t)(cursor_y - oy) << 16) | ((uint32_t)(cursor_x - ox) & 0xffff));
 }
 
 void host_mouse_where(int *x, int *y) { *x = cursor_x; *y = cursor_y; }
 API(USER32, GetCursorPos, 1) { W32(ARG(0), (uint32_t)cursor_x); W32(ARG(0) + 4, (uint32_t)cursor_y); return 1; }
-API(USER32, SetCursorPos, 2) { cursor_x = (int32_t)ARG(0); cursor_y = (int32_t)ARG(1); return 1; }
+/* A game that looks around with GetCursorPos puts the cursor back in the middle every frame (Source:
+   Vampire: Bloodlines). While it does (the same point again and again), the window takes the mouse's
+   relative motion (host_pump) and the cursor moves by it from where the game put it. */
+static int32_t recentre_x, recentre_y;
+static int recentres;
+static double recentre_ms;
+API(USER32, SetCursorPos, 2)
+{
+    int32_t x = (int32_t)ARG(0), y = (int32_t)ARG(1);
+    double t = host_ms();
+    recentres = x == recentre_x && y == recentre_y && t - recentre_ms < 250 ? recentres + 1 : 0;
+    recentre_x = x;
+    recentre_y = y;
+    recentre_ms = t;
+    cursor_x = x;
+    cursor_y = y;
+    return 1;
+}
+int host_mouse_recentred(void) { return recentres >= 2 && host_ms() - recentre_ms < 250; }
+
+/* the real mouse: at a point of the game window's client area, or moved by (dx, dy) while the game
+   keeps putting it back. GetCursorPos follows; returns the client point for the window messages. */
+uint32_t host_mouse_moved(int relative, int x, int y)
+{
+    int32_t ox, oy;
+    origin_of(input_hwnd(), &ox, &oy);
+    cursor_x = relative ? cursor_x + x : x + ox;
+    cursor_y = relative ? cursor_y + y : y + oy;
+    return ((uint32_t)(cursor_y - oy) << 16) | ((uint32_t)(cursor_x - ox) & 0xffff);
+}
 
 /* ------------------------------------------------------------------ raw input
    RegisterRawInputDevices: the program asks for the keyboard (usage page 1, usage 6) and the mouse
@@ -1134,9 +1183,26 @@ void raw_mouse(int dx, int dy, int button, int down, int wheel)
     raw_post(&r);
 }
 
+/* Mouse messages carry the buttons held (MK_LBUTTON 1, MK_RBUTTON 2, MK_MBUTTON 0x10), a button's own
+   message as it is after it, as Windows' do.
+   PORT_MOUSE_MOVE_AFTER_UP 1: a WM_MOUSEMOVE follows each button-up, for a game that sees a release only at
+   the next move, which a real mouse always gives sooner or later (Source: Vampire: Bloodlines, engine.dll
+   0x200fde90 [verified by that port: disassembly]). Off by default: it would change recorded test runs. */
+#ifndef PORT_MOUSE_MOVE_AFTER_UP
+#define PORT_MOUSE_MOVE_AFTER_UP 0
+#endif
+static uint32_t mouse_held;
 void post_message(uint32_t msg, uint32_t wparam, uint32_t lparam)
 {
     uint32_t h = input_hwnd();
+    int up = 0;
+    if (msg >= 0x0201 && msg <= 0x0209) {       /* down, up, double click of the left, right, middle button */
+        static const uint32_t mk[3] = {1, 2, 0x10};
+        up = (msg - 0x0201) % 3 == 1;
+        if (up) mouse_held &= ~mk[(msg - 0x0201) / 3];
+        else mouse_held |= mk[(msg - 0x0201) / 3];
+    }
+    if (msg >= 0x0200 && msg <= 0x020a) wparam |= mouse_held;
     Win *w = win_of(h);
     if (msg == 0x0100 || msg == 0x0101 || msg == 0x0104 || msg == 0x0105) {   /* a key: raw too */
         Raw r = {1, (uint16_t)((lparam >> 16) & 0xff), (uint16_t)((msg & 1 ? 1 : 0) | (lparam & (1u << 24) ? 2 : 0)),
@@ -1149,6 +1215,7 @@ void post_message(uint32_t msg, uint32_t wparam, uint32_t lparam)
         return;
     LOG(LOG_WIN, "input message %x (%x) to window %x, thread %x", msg, wparam, h, w ? w->tid : 0);
     if (h) queue_put(h, msg, wparam, lparam);
+    if (h && up && PORT_MOUSE_MOVE_AFTER_UP) queue_put(h, 0x0200, mouse_held, lparam);
 }
 
 /* (RAWINPUTDEVICE[], count, size of one = 12): {usage page, usage, flags, target window} */

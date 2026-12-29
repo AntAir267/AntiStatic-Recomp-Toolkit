@@ -352,22 +352,126 @@ API(KERNEL32, MulDiv, 3)
     return (uint32_t)(int32_t)r;
 }
 
-API(KERNEL32, GetEnvironmentVariableA, 3) { set_last_error(203); return 0; }
-API(KERNEL32, GetEnvironmentVariableW, 3) { set_last_error(203); return 0; }
-API(KERNEL32, SetEnvironmentVariableA, 2) { return 1; }
-API(KERNEL32, SetEnvironmentVariableW, 2) { return 1; }
+/* THE ENVIRONMENT: WINDIR, and what the program sets (one port's DLLs find each other's objects through it).
+   Never the host's own variables. */
+typedef struct { char *name, *value; } EnvVar;
+static EnvVar *envs;
+static int nenvs, env_version;           /* env_version: how often the program changed it */
+static pthread_mutex_t env_lock = PTHREAD_MUTEX_INITIALIZER;
+#define ENV_LONGEST 32767u
+static int env_find(const char *name)    /* (under env_lock) */
+{
+    if (!envs) {
+        envs = calloc(1, sizeof *envs);
+        envs[nenvs++] = (EnvVar){strdup("WINDIR"), strdup("C:\\WINDOWS")};
+    }
+    for (int i = 0; i < nenvs; i++)
+        if (!strcasecmp(envs[i].name, name)) return i;
+    return -1;
+}
+/* a variable's value, for the caller to free; NULL if there is none */
+char *env_get(const char *name)
+{
+    pthread_mutex_lock(&env_lock);
+    int i = name && *name ? env_find(name) : -1;
+    char *v = i >= 0 ? strdup(envs[i].value) : NULL;
+    pthread_mutex_unlock(&env_lock);
+    return v;
+}
+static uint32_t env_set(const char *name, const char *value)      /* value NULL: removed */
+{
+    if (!name || !*name || strchr(name + 1, '=') || (value && strlen(value) > ENV_LONGEST)) {
+        set_last_error(87);
+        return 0;
+    }
+    pthread_mutex_lock(&env_lock);
+    int i = env_find(name);
+    env_version++;
+    if (value && i >= 0) {
+        free(envs[i].value);
+        envs[i].value = strdup(value);
+    } else if (value) {
+        envs = realloc(envs, (size_t)(nenvs + 1) * sizeof *envs);
+        envs[nenvs++] = (EnvVar){strdup(name), strdup(value)};
+    } else if (i >= 0) {
+        free(envs[i].name);
+        free(envs[i].value);
+        envs[i] = envs[--nenvs];
+    }
+    pthread_mutex_unlock(&env_lock);
+    return 1;
+}
+/* the block of all of them, made again after each change (an older one stays: the program may hold it) */
+uint32_t env_block(int wide)
+{
+    static uint32_t block[2];
+    static int made[2];
+    pthread_mutex_lock(&env_lock);
+    if (env_version && made[wide] != env_version) {
+        uint32_t n = 2, size = wide ? 2 : 1;
+        for (int i = 0; i < nenvs; i++) n += (uint32_t)(strlen(envs[i].name) + strlen(envs[i].value) + 2);
+        uint32_t at = block[wide] = galloc(n * size);
+        memset(gptr(at), 0, n * size);
+        for (int i = 0; i < nenvs; i++) {
+            uint32_t len = (uint32_t)(strlen(envs[i].name) + strlen(envs[i].value) + 1);
+            char *s = malloc(len + 1);
+            snprintf(s, len + 1, "%s=%s", envs[i].name, envs[i].value);
+            if (wide) gwput(at, s, len + 1);
+            else memcpy(gptr(at), s, len + 1);
+            at += (len + 1) * size;
+            free(s);
+        }
+        made[wide] = env_version;
+    }
+    uint32_t r = env_version ? block[wide] : 0;
+    pthread_mutex_unlock(&env_lock);
+    return r;
+}
+/* its length without the NUL; too small a buffer: the size it needs with it */
+API(KERNEL32, GetEnvironmentVariableA, 3)
+{
+    char *v = env_get(gstr(ARG(0)));
+    if (!v) { set_last_error(203); return 0; }              /* ERROR_ENVVAR_NOT_FOUND */
+    uint32_t n = (uint32_t)strlen(v), r = n;
+    if (n < ARG(2)) memcpy(gptr(ARG(1)), v, n + 1);
+    else r = n + 1;
+    free(v);
+    return r;
+}
+API(KERNEL32, GetEnvironmentVariableW, 3)
+{
+    char name[512];
+    char *v = env_get(ARG(0) ? gwstr(ARG(0), name, sizeof name) : NULL);
+    if (!v) { set_last_error(203); return 0; }
+    uint32_t n = (uint32_t)strlen(v), r = n;                 /* (gwput: a character a byte) */
+    if (n < ARG(2)) gwput(ARG(1), v, n + 1);
+    else r = n + 1;
+    free(v);
+    return r;
+}
+API(KERNEL32, SetEnvironmentVariableA, 2) { return env_set(gstr(ARG(0)), gstr(ARG(1))); }
+API(KERNEL32, SetEnvironmentVariableW, 2)
+{
+    char name[512], *value = ARG(1) ? malloc(4 * (ENV_LONGEST + 1)) : NULL;
+    uint32_t r = env_set(ARG(0) ? gwstr(ARG(0), name, sizeof name) : NULL,
+                         value ? gwstr(ARG(1), value, 4 * (ENV_LONGEST + 1)) : NULL);
+    free(value);
+    return r;
+}
 
 API(KERNEL32, GetCommandLineW, 0)
 {
     static uint32_t w;
     if (!w) {
-        char b[600];
+        const char *more = port_getenv("ARGS");   /* (as GetCommandLineA) */
+        char b[1600];
 #if defined(PORT_CMDLINE_EXE_W)
         const char *exe = PORT_CMDLINE_EXE_W;   /* (the wide command line names another program) */
 #else
         const char *exe = port_cmdline_exe();
 #endif
-        snprintf(b, sizeof b, "\"%s\\%s\"%s" PORT_CMDLINE_ARGS, virtual_game_root(), exe, *PORT_CMDLINE_ARGS ? " " : "");
+        snprintf(b, sizeof b, "\"%s\\%s\"%s" PORT_CMDLINE_ARGS "%s%s", virtual_game_root(), exe, *PORT_CMDLINE_ARGS ? " " : "",
+                 more ? " " : "", more ? more : "");
         w = galloc(2 * (strlen(b) + 1));
         gwput(w, b, strlen(b) + 1);
     }

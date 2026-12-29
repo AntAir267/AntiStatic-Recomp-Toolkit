@@ -57,6 +57,10 @@ static int mix_outer(CPU *c)
     MIX_ORIG(c);
     return 1;
 }
+/* SITE_HOOKS on site_probe (game.c): one instruction replaced; one with a way round the next two */
+uint32_t site_stub_replace(CPU *c) { c->eax += 100; return SITE_PROBE + 7; }
+uint32_t site_stub_go(CPU *c) { return c->eax >= 1000 ? SITE_PROBE + 15 : 0; }
+
 void port_runtime_ready(void)
 {
     hook_mix_outer = mix_outer;

@@ -12,8 +12,9 @@ cd "$(dirname "$0")/../.."
 B=build/stubgame
 ZIG=${ZIG:-zig}; SDL3=${SDL3:?set SDL3 to an SDL3 build}; PY=${PYTHON:-python3}
 CC_WIN=${CC_WIN:-"$ZIG cc -target x86-windows-gnu"}
+rm -rf "$B/user"                        # (nothing left from an earlier run)
 mkdir -p $B/game/CD $B/gen $B/obj $B/user
-printf "on the disc" > $B/game/CD/disc.txt
+printf "on the disc" > $B/game/CD/disc.txt; mkdir -p $B/game/CD/sub; printf "inner" > $B/game/CD/sub/inner.txt
 $CC_WIN -O1 -fno-stack-protector -c tests/stubgame/game.c -o $B/game.o
 # the two C runtime functions it imports (setjmp / longjmp) and DirectSoundCreate, as import
 # libraries of their own
@@ -50,6 +51,15 @@ th = m.export('eh_throw1')
 assert th, sorted(m.exports)
 open(sys.argv[2] + '/hooks_cfg.py', 'w').write('HOOKS = {0x%x: "mix_outer", 0x%x: "test_throw"}\nINNER_HOOKS = True\n'
                                              % (mix, th))
+# SITE_HOOKS: site_probe (game.c), found by its bytes
+data = open(sys.argv[1], 'rb').read()
+at = data.find(bytes.fromhex('8b44240483c00183c00a05e8030000c3'))
+s = [s for s in m.sections if s['raw'] <= at < s['raw'] + s['rsize']]
+assert at > 0 and len(s) == 1, 'site_probe not found'
+site = m.base + s[0]['va'] + at - s[0]['raw']
+open(sys.argv[2] + '/gen/rewrite_addrs.h', 'a').write('#define SITE_PROBE 0x%08xu\n' % site)
+open(sys.argv[2] + '/hooks_cfg.py', 'a').write('SITE_HOOKS = {0x%x: "stub_replace", 0x%x: ("stub_go", [0x%x])}\n'
+                                             % (site + 4, site + 7, site + 15))
 open(sys.argv[2] + '/fncheck.spec', 'w').write(open('tests/stubgame/fncheck.spec').read().replace('@MIX@', '%x' % mix))
 # the game's own setjmp / longjmp (game.c): the build config's SETJMP / LONGJMP
 sj, lj = m.export('my_setjmp'), m.export('my_longjmp')
@@ -136,6 +146,22 @@ else
     echo "stub game (test watchdog): FAILED (exit $code; $B/run_stall.err, $B/run_nostall.err)"
     fail=1
 fi
+# A full disk (the registry's new file is /dev/full): registry.txt stays as it was, and the log says so
+rm -f $B/user/result.txt $B/user/registry.txt.new
+cp $B/user/registry.txt $B/registry.before
+ln -s /dev/full $B/user/registry.txt.new
+set +e
+$B/stub --game "$PWD/$B/game" --user "$PWD/$B/user" --test --hidden --logfile "$PWD/$B/run_full.log" >/dev/null 2>&1
+code=$?
+set -e
+if [ $code = 42 ] && [ -s $B/registry.before ] && [ ! -L $B/user/registry.txt ] && cmp -s $B/user/registry.txt $B/registry.before &&
+   [ ! -L $B/user/registry.txt.new ] && grep -q "registry: cannot save" $B/run_full.log; then
+    echo "stub game (full disk): ok, the old settings kept"
+else
+    echo "stub game (full disk): FAILED (exit $code; $B/run_full.log)"
+    fail=1
+fi
+[ ! -L $B/user/registry.txt ] || rm $B/user/registry.txt        # (never read /dev/full as settings)
 # The per-function check (runtime/rewrite/fncheck.c) through the A/B script: stub_mix's rewrite
 # against its translation must be the same on every input of fncheck.spec, and the deliberate bug
 # (STUB_MIX_MUTANT=1, an input the game never gives) must show as DIFFER

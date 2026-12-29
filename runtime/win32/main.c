@@ -521,6 +521,9 @@ void cpu_release(CPU *c)
     c->fs_base = 0;
 }
 
+#ifndef PORT_PEB
+#define PORT_PEB 0
+#endif
 CPU *cpu_new(uint32_t stack_size)
 {
     CPU *c = aligned_alloc(64, (sizeof(CPU) + 63) & ~63u);
@@ -555,6 +558,17 @@ CPU *cpu_new(uint32_t stack_size)
     W32(teb + 0x04, c->stack_hi);
     W32(teb + 0x08, c->stack_lo);
     W32(teb + 0x18, teb);
+#if PORT_PEB
+    /* the process block (TEB+0x30): BeingDebugged 0 at +2 (an inlined IsDebuggerPresent), the program's base at +8;
+       all else 0. A port's choice, since every thread's block and the memory hashes change with it. */
+    static uint32_t peb;
+    if (!peb) {
+        peb = galloc(0x1000);
+        memset(gptr(peb), 0, 0x1000);
+        W32(peb + 8, module_table[0].base);
+    }
+    W32(teb + 0x30, peb);
+#endif
     c->fs_base = teb;
     c->esp = c->stack_hi - 16;
     c->thread_index = __atomic_fetch_add(&thread_counter, 1, __ATOMIC_SEQ_CST);
@@ -574,8 +588,7 @@ static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v;
 
 const ModuleEntry *module_by_name(const char *name)
 {
-    const char *b = strrchr(name, '\\');
-    b = b ? b + 1 : name;
+    const char *b = path_file_name(name);
     size_t n = strlen(b);
     for (int i = 0; i < module_count; i++) {
         const char *m = module_table[i].name;
@@ -1061,6 +1074,7 @@ int module_at_startup(const ModuleEntry *m)
 /* the translated DLLs module i imports from, each started before it, as Windows starts a DLL's
    imports before its DllMain (Bloodlines' launcher.dll, loaded by name: without this its msvcrt.dll
    never started and tier0.dll crashed on a null allocation [verified: the Vampire port's runs]) */
+static void attach_locked(int i, const ModuleEntry *m, CPU *c);
 static void attach_deps(int i, CPU *c)
 {
     for (int k = 0; module_deps[k] >= 0 && module_deps[k + 1] >= 0; k += 2)
@@ -1071,8 +1085,16 @@ static void attach_deps(int i, CPU *c)
 void module_attach(const ModuleEntry *m, CPU *c)
 {
     int i = (int)(m - module_table);
-    if (i <= 0 || i >= module_count || module_attached[i] || !m->is_dll)
+    if (i <= 0 || i >= module_count || !m->is_dll)
         return;
+    loader_lock();                      /* (first: another thread may be starting it now) */
+    if (!module_attached[i])
+        attach_locked(i, m, c);
+    loader_unlock();
+}
+
+static void attach_locked(int i, const ModuleEntry *m, CPU *c)
+{
     module_attached[i] = 1;             /* (first: imports that go round in a circle stop here) */
     attach_deps(i, c);
     attach_order[nattached++] = (short)i;
@@ -1087,11 +1109,13 @@ void module_attach(const ModuleEntry *m, CPU *c)
 
 void dlls_attach(CPU *c)
 {
+    loader_lock();                      /* (new threads wait until every DLL has started) */
     for (int i = 1; i < module_count; i++)
         if (module_table[i].at_start)
             module_attach(&module_table[i], c);
     attach_deps(0, c);                  /* (the program's imports the build didn't mark 'start') */
     tls_callbacks(c, &module_table[0], 1);   /* the program's TLS callbacks, before its entry point */
+    loader_unlock();
 }
 
 /* a thread's start (reason 2) or end (3): each started DLL's TLS callbacks and DllMain in the order
@@ -1099,6 +1123,7 @@ void dlls_attach(CPU *c)
    (XP's LdrpInitializeThread) */
 void dlls_thread_notify(CPU *c, int reason)
 {
+    loader_lock();
     for (int n = 0; n < nattached; n++) {
         int i = attach_order[reason == 3 ? nattached - 1 - n : n];
         tls_callbacks(c, &module_table[i], (uint32_t)reason);
@@ -1106,6 +1131,7 @@ void dlls_thread_notify(CPU *c, int reason)
             guest_call(c, module_table[i].entry, 3, module_table[i].base, (uint32_t)reason, 0u);
     }
     tls_callbacks(c, &module_table[0], (uint32_t)reason);
+    loader_unlock();
 }
 
 /* ------------------------------------------------------------------ main */

@@ -137,9 +137,17 @@ void settings_save(void)
                     fprintf(f, "%02x", vals[i].data[k]);
                 fprintf(f, "\n");
             }
-            fclose(f);
-            rename(tmp, path);
-            dirty = 0;
+        }
+        /* the old file goes only for a whole new one (a full disk); else it is tried again at the next save */
+        int ok = f && !ferror(f);
+        if (f && fclose(f)) ok = 0;
+        if (ok && rename(tmp, path)) ok = 0;
+        static int told;
+        if (ok) {
+            dirty = told = 0;
+        } else {
+            remove(tmp);
+            if (!told++) LOG(LOG_ALWAYS, "registry: cannot save %s (disk full?); the old one is kept", path);
         }
     }
     pthread_mutex_unlock(&rlock);
@@ -193,6 +201,8 @@ static uint32_t open_key(uint32_t parent, const char *sub, uint32_t out)
     char full[256];
     snprintf(full, sizeof full, "%s%s%s", base, sub && *sub ? "\\" : "", sub ? sub : "");
     for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+    /* "Settings\\" is the key "Settings" (Vampire: Bloodlines opens it both ways) */
+    for (size_t n = strlen(full); n && full[n - 1] == '\\'; ) full[--n] = 0;
     pthread_mutex_lock(&rlock);
     int slot = -1;
     for (int i = 0; i < MAXKEYS; i++)

@@ -134,6 +134,27 @@ def _seh4_table_ok(img, st):
     return enc == SEH4_TOP and hnd is not None and img.in_text(hnd)
 
 
+# _CxxThrowException(object, throwinfo), linked in: copies the 8-dword record {0xE06D7363, 1, 0, 0, 3, 0x19930520, 0, 0}
+_CXX_THROW = re.compile(rb'\x55\x8b\xec\x83\xec\x20\x8b\x45\x08\x56\x57(?:\x6a\x08\x59|\xb9\x08\x00\x00\x00)\xbe(.{4})'
+                        rb'\x8d\x7d\xe0\xf3\xa5', re.S)
+_CXX_RECORD = (0xe06d7363, 1, 0, 0, 3, 0x19930520, 0, 0)
+
+
+def throw_functions(img):
+    """_CxxThrowException copies linked into the program: they never return. Without knowing it, code
+    after a throw was decoded on into whatever follows [verified: Hard Truck 2's 0x61c84e, called at the
+    end of catch blocks before a jump table; found by that port]. Known by their code and the
+    exception record they copy."""
+    out = set()
+    for m in img.modules:
+        for lo, hi in m.text_ranges():
+            for k in _CXX_THROW.finditer(img.bytes(lo, hi - lo)):
+                rec = struct.unpack('<I', k.group(1))[0]
+                if all(_u32(img, rec + 4 * i) == w for i, w in enumerate(_CXX_RECORD)):
+                    out.add(lo + k.start())
+    return out
+
+
 def unnamed_handlers(img, cxx_handlers, seh_handlers):
     """Exception handlers the program's tables go to that scan() wasn't given: a statically linked C
     runtime's own copies, which no import names. Their tables are skipped, so their handler blocks may be

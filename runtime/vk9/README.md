@@ -36,7 +36,7 @@ that built it checked that with A/B runs and frame dumps against DXVK.
 ## Options
 
 `renderer = vulkan` starts it (the bridge's option; `PORT_D3D8_RENDERER` its default), `vsync` (on),
-`anisotropic` (off | 2 | 4 | 8 | 16), `gamma_flashes` (on: the game's ramps in a window; DXVK shows them only
+`anisotropic` (off | 2 | 4 | 8 | 16; default off under the Direct3D 8 bridge, `PORT_D3D9_ANISOTROPIC` under the Direct3D 9 one), `gamma_flashes` (on: the game's ramps in a window; DXVK shows them only
 full screen).
 
 ## Measuring aids (environment, `<PORT_ENV>_...`)
@@ -73,6 +73,6 @@ time), `vk_pipeline_cache.bin` (the driver's cache data). All made on the player
 
 ## Not here
 
-Volume textures and additional swap chains, ps_1_4, texbeml, texreg2ar/gb, texm3x3 alone, texm3x2depth, dst,
+Volume textures and additional swap chains, texbeml, texreg2ar/gb, texm3x3 alone, texm3x2depth,
 relative addressing in pixel shaders, vertex blending (logged; draws with them are skipped or drawn without).
 Direct3D 9 programs: the objects are Direct3D 9's, but only the Direct3D 8 front end drives it so far.

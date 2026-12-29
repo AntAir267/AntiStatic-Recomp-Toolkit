@@ -18,8 +18,9 @@ runtime/win32/dosmask.h, tests/dosmask/test.c
 
 third_party/dmusic
     GothicKit's DirectMusic (https://github.com/GothicKit/dmusic), MIT License, Copyright (c)
-    2024 GothicKit Contributors (third_party/dmusic/LICENSE.md), with TinySoundFont (MIT, its
-    licence in vendor/TinySoundFont); the LEGO Island 2 port's patched copy (its changes are marked in the code).
+    2024 GothicKit Contributors (third_party/dmusic/LICENSE.md), with TinySoundFont
+    (https://github.com/schellingb/TinySoundFont, MIT License, Copyright (c) 2017-2025 Bernhard Schelling, based on SFZero,
+    Copyright (c) 2012 Steve Folta; third_party/dmusic/LICENSE.TinySoundFont); the LEGO Island 2 port's patched copy (its changes are marked in the code).
 
 third_party/dxvk
     patches to DXVK 3.1.1 (https://github.com/doitsujin/dxvk, zlib/libpng licence, Copyright (c)

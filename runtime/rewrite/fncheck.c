@@ -121,9 +121,10 @@ void fc_note(FcCtx *k, const char *fmt, ...) { (void)k; (void)fmt; }
 
 extern unsigned long api_calls;
 extern int api_trace_on;
-extern const DecompEntry __start_decomp_table[] __attribute__((weak)), __stop_decomp_table[] __attribute__((weak));
-extern const FcCase __start_fncheck_cases[] __attribute__((weak)), __stop_fncheck_cases[] __attribute__((weak));
-extern const FcName __start_fncheck_names[] __attribute__((weak)), __stop_fncheck_names[] __attribute__((weak));
+REGTABLE_DECLARE(FcCase, fncheck_cases);
+REGTABLE_DEFINE(FcCase, fncheck_cases, ".rwfc");
+REGTABLE_DECLARE(FcName, fncheck_names);
+REGTABLE_DEFINE(FcName, fncheck_names, ".rwfn");
 extern int fncheck_solo;                /* sync.c: no turns given away in a forked process */
 extern volatile int det_watch_quiet;    /* sync.c: the stuck-turn watchdog looks away */
 
@@ -407,10 +408,10 @@ static uint32_t ev_primary(FcCtx *k, const char **pp)
     } else if ((isalpha((unsigned char)*p) || *p == '_') && !fc_prefix(p)) {
         const char *e = p;              /* a name the port gives (FCNAME) */
         while (isalnum((unsigned char)*e) || *e == '_') e++;
-        const FcName *f = __start_fncheck_names;
-        for (; f < __stop_fncheck_names; f++)
+        const FcName *f = REGTABLE_FIRST(fncheck_names);
+        for (; f < REGTABLE_END(fncheck_names); f++)
             if (strlen(f->name) == (size_t)(e - p) && !strncmp(f->name, p, (size_t)(e - p))) break;
-        if (f >= __stop_fncheck_names) fatal("fncheck: no name %.*s (FCNAME in the port)", (int)(e - p), p);
+        if (f >= REGTABLE_END(fncheck_names)) fatal("fncheck: no name %.*s (FCNAME in the port)", (int)(e - p), p);
         v = f->fn(k);
         p = e;
     } else if (!strncmp(p, "obj:", 4) || !strncmp(p, "any:", 4) || !strncmp(p, "stack:", 6)) {
@@ -647,7 +648,7 @@ int fncheck_api(CPU *c, int nargs)
 /* ------------------------------------------------------------------ one child */
 static const DecompEntry *entry_of(uint32_t fn)
 {
-    for (const DecompEntry *d = __start_decomp_table; d < __stop_decomp_table; d++)
+    for (const DecompEntry *d = REGTABLE_FIRST(decomp_table); d < REGTABLE_END(decomp_table); d++)
         if (d->addr == fn) return d;
     return NULL;
 }
@@ -1163,7 +1164,7 @@ static void run_in_p(char *line, const char *alts)
         call_line(&k, rest);
         return;
     }
-    for (const FcCase *f = __start_fncheck_cases; f < __stop_fncheck_cases; f++)
+    for (const FcCase *f = REGTABLE_FIRST(fncheck_cases); f < REGTABLE_END(fncheck_cases); f++)
         if (!strcmp(f->name, name)) {
             const char *env = fc_param(&k, "env", NULL);
             if (env) putenv(strdup(env));

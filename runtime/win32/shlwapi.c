@@ -71,14 +71,29 @@ static const char *special_folder(uint32_t csidl)
     }
 }
 
+/* the user's folders are always there on Windows, so a program makes its own inside one without looking (seen
+   in a port, in My Documents): made when asked for */
+static int users_own(const char *p) { return !strncmp(p, "C:\\Documents and Settings\\", 26); }
+
 API(SHELL32, SHGetFolderPathW, 5)
 {
     uint32_t csidl = ARG(1), out = ARG(4);
     const char *p = special_folder(csidl);
     LOG(LOG_FILE, "SHGetFolderPathW(%x) -> %s", csidl, p ? p : "(none)");
     if (!p) { W16(out, 0); return 0x80070057u; }                    /* E_INVALIDARG */
-    if (csidl & 0x8000) create_dir_tree(p);                         /* CSIDL_FLAG_CREATE */
+    if (csidl & 0x8000 || users_own(p)) create_dir_tree(p);         /* CSIDL_FLAG_CREATE */
     gwput(out, p, 260);
+    return 0;
+}
+
+API_WEAK(SHELL32, SHGetFolderPathA, 5)
+{
+    uint32_t csidl = ARG(1), out = ARG(4);
+    const char *p = special_folder(csidl);
+    LOG(LOG_FILE, "SHGetFolderPathA(%x) -> %s", csidl, p ? p : "(none)");
+    if (!p) { W8(out, 0); return 0x80070057u; }
+    if (csidl & 0x8000 || users_own(p)) create_dir_tree(p);
+    gstrncpy(out, p, 260);
     return 0;
 }
 

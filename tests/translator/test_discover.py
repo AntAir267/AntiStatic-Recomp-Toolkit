@@ -83,6 +83,31 @@ check('"Vhx\\t" decoding into a jump first', data(b'\x56\x68\x78\x09\x00\x00\xeb
 check('push ebx; push esi; push edi; push 0 ("SVWj")', data(b'SVWj\x00' + call_to(BASE + 6, F) + b'\xc3'), False)
 
 
+# ---- after_terminator: a function another one jumps to, behind VC6/VC7's nop padding
+class Seen:
+    def __init__(self, code):
+        self.pe = Img(code)
+        self.dec = x86.Decoder(self.pe)
+        self.table_ends = ()
+
+
+def behind(code, at, pointed=False):
+    s = Seen(code)
+    s.pe.data_pointers = {BASE + at} if pointed else set()
+    return discover.Discovery.after_terminator(s, BASE + at)
+
+
+body = b'\x8b\x44\x24\x04\xc3'                 # mov eax, [esp+4]; ret
+check('ret; nops to 16; a function', behind(b'\x33\xc0\xc3' + b'\x90' * 13 + body, 16), True)
+check('ret; 15 nops; a function', behind(b'\xc3' + b'\x90' * 15 + body, 16), True)
+check('code falling through nops to 16', behind(b'\x33\xc0\x41' + b'\x90' * 13 + body, 16), False)
+ex = b'\xc3\x6a\x00' + call_to(BASE + 3, F)         # ret; push 0; call exit
+check('call; nops to 16; a function a vtable names', behind(ex + b'\x90' * 8 + body, 16, True), True)
+check('call; nops to 16; no pointer to it (a loop)', behind(ex + b'\x90' * 8 + body, 16), False)
+check('call; the pointer, but no padding', behind(b'\x90' * 8 + ex + body, 16, True), False)
+check('ret; nops, but not to 16', behind(b'\x33\xc0\xc3' + b'\x90' * 9 + body, 12), False)
+
+
 # ---- eh._gs_stub_start: a /GS function's exception handler stub, from its `mov eax, FuncInfo`
 import eh        # noqa: E402
 
@@ -145,5 +170,14 @@ check('handlers named: nothing', eh.unnamed_handlers(EhImg(ehc), {CXXH}, {SEHH})
 ehc[0xd00] = 0x21 ^ 0xff
 ehc[0xe00] = 0
 check('no FuncInfo, no scope table: nothing', eh.unnamed_handlers(EhImg(ehc), set(), set()), ({}, {}))
+
+# ---- eh.throw_functions: a statically linked _CxxThrowException
+REC = BASE + 0xd40
+thr = bytearray(0x1000)
+body = b'\x55\x8b\xec\x83\xec\x20\x8b\x45\x08\x56\x57\x6a\x08\x59\xbe' + struct.pack('<I', REC) + b'\x8d\x7d\xe0\xf3\xa5'
+thr[0x100:0x100 + len(body)] = body
+check('a copy of eight dwords that are not the record: nothing', eh.throw_functions(EhImg(thr)), set())
+thr[0xd40:0xd60] = struct.pack('<8I', 0xe06d7363, 1, 0, 0, 3, 0x19930520, 0, 0)
+check('_CxxThrowException found', eh.throw_functions(EhImg(thr)), {BASE + 0x100})
 print('%d wrong' % fails)
 sys.exit(1 if fails else 0)

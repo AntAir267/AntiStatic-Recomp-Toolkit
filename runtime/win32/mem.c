@@ -529,10 +529,22 @@ void mem_mark_stack(uint32_t base)
     pthread_mutex_unlock(&mem_lock);
 }
 
+/* The program's image from 0xc3000 on (where 1NSANE's data starts: every port's recorded hashes have it so), all of
+   one smaller than that (one port's launcher is 0x2000 bytes: the size went below zero and the hash
+   crashed). PORT_HASH_MODULES 1: the translated DLLs' images too. Off by default, as it changes every
+   hash; without it what a DLL keeps in its own variables is not compared. */
+#ifndef PORT_HASH_MODULES
+#define PORT_HASH_MODULES 0
+#endif
 uint64_t mem_hash(void)
 {
-    uint32_t data = IMAGE_BASE + 0xc3000u;
-    uint64_t h = hash_range(0xcbf29ce484222325ull, data, IMAGE_SIZE - 0xc3000u);
+    uint32_t skip = IMAGE_SIZE > 0xc3000u ? 0xc3000u : 0;
+    uint64_t h = hash_range(0xcbf29ce484222325ull, IMAGE_BASE + skip, IMAGE_SIZE - skip);
+    static int said;
+    if (!PORT_HASH_MODULES && module_count > 1 && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        LOG(LOG_ALWAYS, "memory hash: %d translated DLLs' own data is not in it (port.h PORT_HASH_MODULES 1)", module_count - 1);
+    for (int i = 1; PORT_HASH_MODULES && i < module_count; i++)
+        h = hash_range(h ^ module_table[i].base, module_table[i].base, module_table[i].size);
     pthread_mutex_lock(&mem_lock);
     for (int i = 0; i < nregions; i++) {
         int stack = 0;

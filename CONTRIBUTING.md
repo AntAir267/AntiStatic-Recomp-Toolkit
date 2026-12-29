@@ -14,8 +14,8 @@ Do not attach to an issue, paste into one, or commit:
 Describe the problem instead: the function's address, the instruction or API call involved,
 log lines, a memory diff, what the original does. A test case written from scratch (an x86
 snippet in `tests/selftest/cases.s`, a call in the stub game) is the best way to show a bug.
-`tools/audit_public.py DIR` checks a clean checkout for program files, assets and generated C;
-pull requests that fail it are not merged.
+Every change is checked for program files, assets and generated C before it is published; pull
+requests that add any are not merged.
 
 ## Every change keeps the checks passing
 

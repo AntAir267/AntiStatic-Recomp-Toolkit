@@ -528,6 +528,14 @@ API(D3D8, Direct3DCreate8, 1)
         snprintf(logdir, sizeof logdir, "%s", user_dir);
         setenv("DXVK_LOG_PATH", logdir, 0);
         setenv("DXVK_STATE_CACHE_PATH", logdir, 0);
+        /* test and hidden runs keep their shaders in their own user folder: DXVK names its cache by the
+           program's file name alone, so runs side by side shared the player's, and damaged it (DXVK without
+           the shader-cache patch; Stranglehold on the player's own PC, 2026-12-21) */
+        if (deterministic || hidden_window) {
+            static char cache[1200];
+            snprintf(cache, sizeof cache, "%s/dxvk-cache", user_dir);
+            setenv("DXVK_SHADER_CACHE_PATH", cache, 0);
+        }
         /* option vsync = on (default) | off: frames wait for the screen's refresh. The game asks
            for immediate presents (D3DPRESENT_INTERVAL_IMMEDIATE) and, unsynced, ran at
            thousands of frames a second [verified: 4000 frames in a second on a 2024 handheld]. Test runs (--test) and hidden ones never wait. */

@@ -477,6 +477,15 @@ void reflective(vec4 dif, vec4 spec, vec4 t0, vec4 t1, vec4 tf, vec3 fn, float c
     }
     Globals G = sh.g[pc.shadow.z];
     float e0 = length(v_wpos);
+    /* behind a solid see-through part (a gantry's lattice, a fence)? Those write no depth, so the depth test lets this
+       through, and coming after the whole view it lay on top of them (1NSANE issue #21: a car's reflections over the
+       start gantry's beam). Attachment 2 has their eye distance (class 128 with bit 15; above) */
+    if (!small && G.slots.w >= 0) {
+        vec3 at = floor(texelFetch(sampler2D(textures[nonuniformEXT(G.slots.w)], samplers[nonuniformEXT(G.slots2.z)]),
+                                   ivec2(gl_FragCoord.xy), 0).rgb * 255.0 + 0.5);
+        if (at.r == 128.0 && at.g >= 128.0 && (at.g - 128.0) * 256.0 + at.b < e0 * 0.99 - 1.0)
+            discard;
+    }
     vec3 v = -v_wpos / max(e0, 1.0e-6);                 /* towards the eye */
     vec3 n = water ? vec3(0.0, 1.0, 0.0) : v_wnrm;
     float ln = length(n);

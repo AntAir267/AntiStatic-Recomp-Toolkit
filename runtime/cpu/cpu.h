@@ -71,7 +71,15 @@ typedef struct EHFrame {
     struct EHFrame *next;
     uint32_t esp, target;
     const uint32_t *at;                  /* the places, 0-terminated */
+    int dispatching;                     /* exceptions being dispatched when it was called (eh.c) */
 } EHFrame;
+/* Clang for 64-bit Windows (Zig's builds) stores the frame's address in jb[0], which there is not what rbp holds: the
+   function is resumed with a wrong rbp, and what it reads from rbp is wrong: its locals, and the caller's xmm6-15 it
+   puts back at its end. So rbp itself is stored in its place (CPU_PLAIN_SETJMP: not, for tests/win_eh, which shows
+   both) [found, with this cure, by Oddtom: a game crashed after its first caught C++ exception]. */
+#if defined(_WIN32) && defined(__x86_64__) && defined(__clang__) && !defined(CPU_PLAIN_SETJMP)
+#define __builtin_setjmp(jb) (__builtin_setjmp(jb) ? 1 : ({ __asm__ volatile("movq %%rbp, %0" : "=m"((jb)[0])); 0; }))
+#endif
 void eh_push(CPU *c, EHFrame *f, uint32_t esp, const uint32_t *at);
 void eh_pop(EHFrame *f);
 void eh_lost(CPU *c, EHFrame *f) __attribute__((noreturn));

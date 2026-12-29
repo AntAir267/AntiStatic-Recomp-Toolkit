@@ -616,6 +616,17 @@ class FuncGen:
             body.append('L_%x: /* %s */' % (a, i.text.replace('*/', '* /')))
             self.cur_addr = a
             start = len(body)
+            site = self.prog.site_hooks.get(a)
+            if site:
+                # SITE_HOOKS: the port's code before this instruction; 0 runs it, else where to go on
+                sname, sto = site
+                cases = ''
+                for t in [i.next] + [t for t in sto if t != i.next]:
+                    if t not in f.insns:
+                        raise SystemExit('SITE_HOOKS %08x: %08x is not an instruction of %08x' % (a, t, f.entry))
+                    cases += ' case %s: %s' % (hx(t), self.goto(t))
+                self.emit('{ uint32_t to_; SAVE(); to_ = site_%s(c); LOAD(); switch (to_) { case 0: break;%s'
+                          ' default: SAVE(); bad_jump(c, %s, to_); return; } }' % (sname, cases, hx(a)))
             try:
                 ends = self.insn(i)
             except Unsupported as e:
@@ -769,7 +780,15 @@ class FuncGen:
                 else:
                     # through a pointer: assumed to leave the stack as it was unless the build says
                     # (builds/*.py ICALL_FPU), checked at run time either way
-                    callfx[a] = P.icall_fpu.get(a, 0)
+                    # one through a global function pointer (Source's mathlib picks its sqrt and
+                    # normalise at start): the effect of the functions the pointer is given, when
+                    # they agree (a wrapper that only calls one and returns gives no other sign)
+                    fx = 0
+                    if op[0] == 'm' and op[3] is None and op[4] is None:
+                        got = {delta.get(t) for t in P.ptr_targets.get(op[6], ())} - {None}
+                        if len(got) == 1:
+                            fx = got.pop()
+                    callfx[a] = P.icall_fpu.get(a, fx)
                     check.add(a)
             elif m in ('ret', 'retn'):
                 ex.append(('in', None))
@@ -1856,6 +1875,8 @@ class Program:
         self.nonlocal_jumps = set(nonlocal_jumps)
         self.tables = []                    # movable fixed-size tables (builds/*.py TABLES)
         self.hooks = {}                     # function -> name of a runtime hook run at its entry
+        self.site_hooks = {}                # instruction -> (name, places it may go on at) (builds/*.py SITE_HOOKS)
+        self.ptr_targets = {}               # global function pointer -> functions it is given (recomp.py)
         self.icall_fpu = {}                 # call-through-pointer address -> x87 stack effect (builds/*.py ICALL_FPU)
         self.trig_follow = False            # build config FPU_TRIG_FOLLOW: True or functions (fpustack.VARIABLE)
         self.eh_places = {}                 # registration pushed -> places its handlers go on at (tools/eh.py)

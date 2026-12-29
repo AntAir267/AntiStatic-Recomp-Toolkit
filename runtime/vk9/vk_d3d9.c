@@ -1851,7 +1851,7 @@ static void *pipes_save_thread(void *arg)
     struct { size_t len; uint8_t *buf; } *job = arg;
     char path[1200], tmp[1300];
     snprintf(path, sizeof path, "%s/vk_pipelines.bin", user_dir);
-    snprintf(tmp, sizeof tmp, "%s.new", path);
+    snprintf(tmp, sizeof tmp, "%s.%ld.new", path, (long)getpid());   /* (a name of its own: two copies may run) */
     FILE *f = fopen(tmp, "wb");
     if (f) {
         int ok = fwrite(job->buf, 1, job->len, f) == job->len;
@@ -2057,12 +2057,14 @@ static int aniso_opt = -2;
    specialization constant stays 0) */
 static const int shadow_filter_opt = 0;
 
-/* the option anisotropic (off by default: the game's own filtering, as runtime/d3d8.c leaves DXVK's
-   d3d9.samplerAnisotropy alone; etm-native's default 16 sharpened the tunnels' far walls where DXVK's
+/* the option anisotropic's default is the bridge's, so a game looks alike on both renderers: the Direct3D 9
+   one gives PORT_D3D9_ANISOTROPIC ("16"); under the Direct3D 8 one it is off, the game's own filtering */
+__attribute__((weak)) const char *d3d9_aniso_default(void) { return "off"; }
+/* (off there by default, as runtime/d3d8.c leaves DXVK's d3d9.samplerAnisotropy alone; etm-native's default 16 sharpened the tunnels' far walls where DXVK's
    pictures did not), read at the start */
 static void options_read(void)
 {
-    int n = atoi(option_str("anisotropic", "off"));
+    int n = atoi(option_str("anisotropic", d3d9_aniso_default()));
     int an = n == 2 || n == 4 || n == 8 || n == 16 ? n : -1;
     if (an != aniso_opt) dirty_samp = ~0u;
     aniso_opt = an;

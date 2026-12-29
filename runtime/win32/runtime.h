@@ -13,6 +13,8 @@ int loader_module_at(int i, uint32_t *base, uint32_t *size);
 void drop_key_messages(void);        /* key messages waiting in the queue thrown away */   /* module i's place, -1 past the last */
 int module_started(const ModuleEntry *m);              /* a DLL loaded later: not until LoadLibrary */
 int module_at_startup(const ModuleEntry *m);          /* it starts with the program (main.c) */
+void loader_lock(void);                                /* DLLs starting, threads telling them (sync.c); may be nested */
+void loader_unlock(void);
 void module_attach(const ModuleEntry *m, CPU *c);      /* its DllMain(PROCESS_ATTACH), once */
 void dlls_thread_notify(CPU *c, int reason);           /* DLL_THREAD_ATTACH 2 / DETACH 3 */
 
@@ -296,6 +298,16 @@ uint32_t clock_spin_poll(uint32_t ms, uint32_t (*read)(void));
 /* exit work (main.c process_exit), run before the process ends with _exit: last registered first */
 void runtime_at_exit(void (*fn)(void));
 void port_at_exit(void);                /* a port's own (weak default: nothing) */
+
+/* a path's file name: what follows the last slash of either kind, as Windows takes them (seen in a port:
+   LoadLibrary("C:\\Game\\Content/Classes.dll")) */
+static inline const char *path_file_name(const char *path)
+{
+    const char *b = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '\\' || *p == '/') b = p + 1;
+    return b;
+}
 
 /* a DLL the port supplies in C (kernel32.c): LoadLibrary finds it by name, GetProcAddress its
    functions by name */

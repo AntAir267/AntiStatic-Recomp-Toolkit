@@ -55,8 +55,9 @@ void stackfix_clear(CPU *c, uint32_t size)
     memset(gptr(c->esp - size), 0, size);
 }
 
-extern const DecompEntry __start_decomp_table[] __attribute__((weak)), __stop_decomp_table[] __attribute__((weak));
-extern const StackFixEntry __start_stackfix_table[] __attribute__((weak)), __stop_stackfix_table[] __attribute__((weak));
+REGTABLE_DEFINE(DecompEntry, decomp_table, ".rwdc");
+REGTABLE_DECLARE(StackFixEntry, stackfix_table);
+REGTABLE_DEFINE(StackFixEntry, stackfix_table, ".rwsf");
 
 /* hook chains' inner pointers a port registered (rewrite.h hook_inner_register) */
 static DecompHook **inners;
@@ -80,7 +81,7 @@ int rewrite_switch_off(const DecompEntry *d, int (*fn)(CPU *))
 {
     int n = 0;
     if (*d->hook == fn) { *d->hook = NULL; n++; }
-    for (const StackFixEntry *s = __start_stackfix_table; s < __stop_stackfix_table; s++)
+    for (const StackFixEntry *s = REGTABLE_FIRST(stackfix_table); s < REGTABLE_END(stackfix_table); s++)
         if (*s->inner == fn) { *s->inner = NULL; n++; }
     for (int i = 0; i < ninners; i++)
         if (*inners[i] == fn) { *inners[i] = NULL; n++; }
@@ -93,13 +94,13 @@ int (*rewrite_audit_wrap(const DecompEntry *d))(CPU *);
 void rewrite_install(void)
 {
     int n = 0, nf = 0;
-    for (const DecompEntry *d = __start_decomp_table; d < __stop_decomp_table; d++)
+    for (const DecompEntry *d = REGTABLE_FIRST(decomp_table); d < REGTABLE_END(decomp_table); d++)
         if (decomp_enabled(d->addr)) {
             *d->hook = rewrite_audit_wrap(d);
             n++;
         }
     /* after the rewrites: each fix runs in front of whatever its hook holds */
-    for (const StackFixEntry *s = __start_stackfix_table; s < __stop_stackfix_table; s++)
+    for (const StackFixEntry *s = REGTABLE_FIRST(stackfix_table); s < REGTABLE_END(stackfix_table); s++)
         if (!in_list(port_getenv("STACKFIX_OFF"), (uint32_t)strtoul(s->addr, NULL, 16))) {
             *s->inner = *s->hook;
             *s->hook = s->fix;

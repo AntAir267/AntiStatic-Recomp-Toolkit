@@ -6,6 +6,7 @@
    From the Vampire: Bloodlines port's stand-ins (drafts by DeepSeek V4.1 Flash reviewed there),
    rewritten for the toolkit; where a draft cleared output a failing Windows call leaves alone (a
    VARIANT changed in place, a struct's size field), the toolkit's leaves it. */
+#include <stdlib.h>
 #include <string.h>
 #include "runtime.h"
 
@@ -84,26 +85,64 @@ API_WEAK(KERNEL32, GetProfileStringA, 5)
     W8(ARG(3) + n, 0);
     return n;
 }
-/* no environment variables to expand: the string as it is; the size needed, NUL included */
+/* %NAME% replaced by the variable's value (kernel32x.c); an unknown one stays as it is. For the caller to free. */
+char *env_get(const char *name);
+static char *env_expand(const char *s)
+{
+    size_t cap = strlen(s) + 1, n = 0;
+    char *out = malloc(cap);
+    while (*s) {
+        const char *e = *s == '%' ? strchr(s + 1, '%') : NULL, *put = s;
+        size_t len = 1, take = 1;
+        char *v = NULL;
+        if (e && e > s + 1) {
+            char *name = strndup(s + 1, (size_t)(e - s - 1));
+            v = env_get(name);
+            free(name);
+            if (v) put = v, len = strlen(v), take = (size_t)(e - s + 1);
+        }
+        out = realloc(out, cap += len);
+        memcpy(out + n, put, len);
+        n += len;
+        s += take;
+        free(v);
+    }
+    out[n] = 0;
+    return out;
+}
+/* the size needed, NUL included; written when it fits */
 API_WEAK(KERNEL32, ExpandEnvironmentStringsA, 3)
 {
-    const char *s = gstr(ARG(0));
-    uint32_t n = s ? (uint32_t)strlen(s) + 1 : 0;
-    if (n && ARG(1) && n <= ARG(2))
-        memcpy(gptr(ARG(1)), s, n);
+    if (!ARG(0)) return 0;
+    char *x = env_expand(gstr(ARG(0)));
+    uint32_t n = (uint32_t)strlen(x) + 1;
+    if (ARG(1) && n <= ARG(2)) memcpy(gptr(ARG(1)), x, n);
+    free(x);
     return n;
 }
 API_WEAK(KERNEL32, ExpandEnvironmentStringsW, 3)
 {
-    uint32_t n = 0;
-    if (!ARG(0))
-        return 0;
-    while (R16(ARG(0) + 2 * n))
-        n++;
-    n++;
-    if (ARG(1) && n <= ARG(2))
-        memmove(gptr(ARG(1)), gptr(ARG(0)), 2 * n);
+    if (!ARG(0)) return 0;
+    uint32_t len = 0;
+    while (R16(ARG(0) + 2 * len)) len++;
+    char *in = malloc(4 * (size_t)len + 1), *x = env_expand(gwstr(ARG(0), in, 4 * (size_t)len + 1));
+    uint32_t n = (uint32_t)strlen(x) + 1;
+    if (strcmp(x, in)) {
+        if (ARG(1) && n <= ARG(2)) gwput(ARG(1), x, n);
+    } else {                                    /* nothing to replace: its own characters, whatever they are */
+        n = len + 1;
+        if (ARG(1) && n <= ARG(2)) memmove(gptr(ARG(1)), gptr(ARG(0)), 2 * n);
+    }
+    free(x);
+    free(in);
     return n;
+}
+/* a mutex by its name: never found (CreateMutex doesn't keep names here), so the program makes its own */
+API_WEAK(KERNEL32, OpenMutexA, 3)
+{
+    LOG(LOG_THREAD, "OpenMutexA(%s): not found", gstr(ARG(2)) ? gstr(ARG(2)) : "(none)");
+    set_last_error(2);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ OLE32, OLEAUT32, RPCRT4, SHELL32 */

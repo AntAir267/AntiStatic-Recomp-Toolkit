@@ -170,6 +170,17 @@ static void det_schedule(int from, int yielding)
         int i = (from + k) % nparts;
         if (det_runnable(i, yielding)) { tok = i; break; }
     }
+    /* a turn that is only a timed wait's timeout goes to the waiter that has gone longest without one: in the
+       fixed order the first of several always got it, and the others' waits never ended (seen in a port: two
+       workers in timed waits, the main thread sleeping until the second was done) */
+    static unsigned long served[DET_MAX];
+    if (tok >= 0 && !det_runnable(tok, 0)) {
+        for (int k = 1; k <= nparts; k++) {
+            int i = (from + k) % nparts;
+            if (det_runnable(i, 1) && !det_runnable(i, 0) && served[i] < served[tok]) tok = i;
+        }
+        served[tok] = det_turns;
+    }
     LOG(LOG_THREAD, "turn: %d -> %d (%s; states %d %d %d)", from, tok, yielding ? "yield" : "block",
         parts[0].state, nparts > 1 ? parts[1].state : -1, nparts > 2 ? parts[2].state : -1);
     kick();
@@ -200,15 +211,16 @@ static void det_stack(int sig)
 #endif
 volatile int det_watch_quiet;           /* (set while a capture is written: capture.c) */
 static void det_say(const char *line) { if (write(2, line, strlen(line)) < 0) {} }
-static struct timespec det_since;       /* when the turn stopped (written before det_stuck is set, read after it is taken) */
+static struct timespec det_since;       /* when the turn stopped (written before det_stuck is set, read before it is taken) */
 /* (said by the step itself, not at the watchdog's next look: a game may end right after a slow load) */
 static void det_unstuck(void)
 {
     struct timespec now;
     char line[80];
+    struct timespec since = det_since;      /* (read before the flag is given back: the watchdog may then write it again) */
     if (!__atomic_exchange_n(&det_stuck, 0, __ATOMIC_SEQ_CST)) return;     /* (the other thread said it) */
     clock_gettime(CLOCK_MONOTONIC, &now);
-    snprintf(line, sizeof line, "--test: the turn moves again after %ld s\n", (long)(now.tv_sec - det_since.tv_sec));
+    snprintf(line, sizeof line, "--test: the turn moves again after %ld s\n", (long)(now.tv_sec - since.tv_sec));
     det_say(line);
 }
 static void *det_watch(void *arg)
@@ -754,6 +766,33 @@ API(KERNEL32, LeaveCriticalSection, 1)
 
 void sync_init(void) {}
 
+/* THE LOADER LOCK, as Windows has it: held while DLLs start (the whole start-up, and a LoadLibrary) and while a
+   thread tells them it came or went; a thread may take it again. A thread that a DLL's DllMain starts so
+   waits until the DLLs have started. (Without it that thread entered the next DLL's entry point while the main
+   thread was in it: 7 of 200 starts of one game crashed [verified by that port].) In --test runs a waiting
+   thread gives its turn away; free, the lock changes nothing. */
+static pthread_mutex_t loader_mx;
+static pthread_once_t loader_once = PTHREAD_ONCE_INIT;
+static void loader_make(void)
+{
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&loader_mx, &a);
+    pthread_mutexattr_destroy(&a);
+}
+void loader_lock(void)
+{
+    pthread_once(&loader_once, loader_make);
+    if (deterministic) {
+        while (pthread_mutex_trylock(&loader_mx) != 0)
+            det_yield();
+        return;
+    }
+    pthread_mutex_lock(&loader_mx);
+}
+void loader_unlock(void) { pthread_mutex_unlock(&loader_mx); }
+
 /* In a forked child (the register audit's, fncheck's): the critical sections the forking thread
    held still name its kernel thread id as their owner, and the child's thread has another, so
    re-entering one (std::_Lockit taken again inside the audited call) failed for ever. They are
@@ -766,6 +805,8 @@ void sync_fork_child(int old_tid)
     for (int i = 0; i < ncs; i++)
         if (cs_tab[i].__data.__owner == old_tid)
             cs_tab[i].__data.__owner = now;
+    if (loader_mx.__data.__owner == old_tid)
+        loader_mx.__data.__owner = now;
 #else
     (void)old_tid;
 #endif

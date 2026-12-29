@@ -33,7 +33,9 @@ bridge through `port_d3d9_renderer`. Test Drive Off-Road 3's SurRender driver st
    (`PORT_WINSOCK_STARTS`), and set the same in port.h.
 2. **Pin a version.** Add the toolkit as a git submodule (`third_party/antistatic`) at a release
    tag (`v0.2.0` or later), and build from its folders. Moving to a newer toolkit is moving the
-   pin, then running the port's checks again. Point the build at it with a variable named
+   pin, then `git submodule update --init --recursive` (since v0.2.71 AntiStatic has a submodule of
+   its own, AntTools), then running the port's checks again. The port's build instructions and any
+   release script need the same `--recursive`. Point the build at it with a variable named
    `ANTISTATIC` (`ANTISTATIC ?= third_party/antistatic`), not `AS`: that is make's assembler.
 3. **`port.h`.** Start from `runtime/win32/port_example.h`: `PORT_TITLE`, `PORT_SLUG`,
    `PORT_ENV` (the prefix of the port's environment variables: keep the one it has, e.g. `ORR`,

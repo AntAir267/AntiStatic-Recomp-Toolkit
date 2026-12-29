@@ -31,7 +31,8 @@ gen/                generated C (never committed, never shared)
 Makefile            translate, compile, link
 ```
 
-Pin AntiStatic in it (a git submodule or a checkout at a tag) and keep game-specific code out of
+Pin AntiStatic in it (a git submodule or a checkout at a tag; `git submodule update --init
+--recursive` fetches it with the AntTools it needs, since v0.2.71) and keep game-specific code out of
 the toolkit: hooks and fixes for one game live in the port.
 
 ## 3. Describe the build

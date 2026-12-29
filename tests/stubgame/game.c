@@ -94,6 +94,14 @@ __declspec(dllexport) __attribute__((noinline)) unsigned __cdecl stub_mix(unsign
     return h;
 }
 
+/* SITE_HOOKS (port/rewrite.c, the addresses found by run.sh from these bytes): the port's code in place
+   of the `add eax, 1`, and before the `add eax, 10`, from where a value of 1000 or more goes on at the ret */
+__asm__(".intel_syntax noprefix\n"
+        ".text\n.globl _site_probe\n_site_probe:\n"
+        "  mov eax, dword ptr [esp+4]\n  add eax, 1\n  add eax, 10\n  add eax, 1000\n  ret\n"
+        ".att_syntax\n");
+int __cdecl site_probe(int);
+
 /* SETJMP / LONGJMP, both ways a game has them: imported from its C runtime (the runtime core's
    own pair), and its own copy linked in (here my_setjmp / my_longjmp, MSVCRT's layout, found by
    run.sh in the export table and listed in the build config as SETJMP / LONGJMP). A longjmp
@@ -157,6 +165,7 @@ __attribute__((noinline)) void __cdecl eh_throw2(DWORD code)
 __attribute__((noinline)) void __cdecl eh_throw1(DWORD code) { eh_throw2(code); eh_after_throw++; }
 unsigned __cdecl eh_cxx(void);
 unsigned __cdecl eh_seh4(void);
+unsigned eh_nest;       /* 1: its filter throws and catches an exception of its own (eh_cxx) before it says yes */
 unsigned __cdecl eh_cxx3(void);
 unsigned __cdecl eh_cxx3_gs(void);
 unsigned __cdecl eh_again(void);
@@ -265,7 +274,7 @@ __asm__(".intel_syntax noprefix\n"
         "  add dword ptr [ebp-0x1c], 0x2000\n"
         "2:\n  mov eax, dword ptr [ebp-0x1c]\n  mov ecx, dword ptr [ebp-0x10]\n  mov dword ptr fs:[0], ecx\n"
         "  lea esp, [ebp-0x14]\n  pop esi\n  mov esp, ebp\n  pop ebp\n  ret\n"
-        "_eh_seh4_filter:\n  mov eax, 1\n  ret\n"
+        "_eh_seh4_filter:\n  cmp dword ptr [_eh_nest], 0\n  je 1f\n  call _eh_cxx\n1:\n  mov eax, 1\n  ret\n"
         "_eh_seh4_handler:\n"
         "  mov ecx, dword ptr [esp+4]\n  test dword ptr [ecx+4], 6\n  jnz 3f\n"
         "  mov edx, dword ptr [esp+8]\n  mov ecx, dword ptr [edx+8]\n  push ebp\n  lea ebp, [edx+0x10]\n"
@@ -321,6 +330,23 @@ static void sound_test(void)
     line("ds_create", DirectSoundCreate(NULL, &ds, NULL) == 0 && ds);
     if (!ds) return;
     ((M2)ds->vt[6])(ds, 0, 2);                                      /* SetCooperativeLevel(PRIORITY) */
+    /* the primary buffer's format comes back as it was set, an extensible one whole */
+    static BYTE ext[40] = {0xfe, 0xff, 2, 0, 0x44, 0xac, 0, 0, 0x10, 0xb1, 2, 0, 4, 0, 16, 0, 22, 0, 16, 0, 3, 0, 0, 0,
+                           1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}, got[40];
+    WAVEFORMATEX plain = {WAVE_FORMAT_PCM, 2, 44100, 176400, 4, 16, 0};
+    DSBDESC pd = {sizeof pd, 1, 0, 0, NULL};                        /* PRIMARYBUFFER */
+    COMOBJ *pri = 0;
+    DWORD len = 0, same = 0;
+    if (((MCREATE)ds->vt[3])(ds, &pd, &pri, NULL) == 0 && pri) {
+        line("ds_primary_set", ((M1)pri->vt[14])(pri, (DWORD)(UINT_PTR)ext) == 0);
+        ((M3)pri->vt[5])(pri, (DWORD)(UINT_PTR)got, sizeof got, (DWORD)(UINT_PTR)&len);
+        for (int i = 0; i < 40; i++) same += got[i] == ext[i];
+        line("ds_primary_extensible", len == 40 && same == 40);
+        ((M1)pri->vt[14])(pri, (DWORD)(UINT_PTR)&plain);
+        ((M3)pri->vt[5])(pri, (DWORD)(UINT_PTR)got, sizeof got, (DWORD)(UINT_PTR)&len);
+        line("ds_primary_plain", len == 18 && got[0] == 1 && got[1] == 0);
+        ((M0)pri->vt[2])(pri);
+    }
     WAVEFORMATEX f = {WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0};   /* 22 kHz 16-bit mono: 44100 bytes a second */
     DSBDESC d = {sizeof d, 0x80 | 0x20 | 0x10000, 44100, 0, &f};    /* CTRLVOLUME|CTRLFREQUENCY|GETCURRENTPOSITION2, 1 s */
     line("ds_buffer", ((MCREATE)ds->vt[3])(ds, &d, &b, NULL) == 0 && b);
@@ -442,12 +468,40 @@ static void window_test(void)
     line("window_shown_after_hidden_main", WindowFromPoint(pt) == later);
     DestroyWindow(later);
     DestroyWindow(game);
+    int dcs = 0;                                /* the screen's DC asked for every frame: more often than there are objects */
+    for (int i = 0; i < 5000; i++) {
+        HDC dc = GetDC(NULL);
+        dcs += dc != NULL;
+        ReleaseDC(NULL, dc);
+    }
+    line("screen_dcs", dcs);
 }
 
 /* Threads after threads: a finished thread's stack and TLS go to the next one (the same stack
    address, the TLS template's value again); a thread that ends holding a mutex abandons it
    (WAIT_ABANDONED); GetCurrentThread() duplicated is a real handle to that thread (a waiter
    on the main thread's sees it running) */
+/* the environment: set, read (a buffer too small: the size it needs), expanded, listed, removed */
+static void env_test(void)
+{
+    char b[64];
+    WCHAR w[64];
+    line("env_unknown", GetEnvironmentVariableA("STUB_VAR", b, 64) == 0 && GetLastError() == 203);
+    SetEnvironmentVariableA("STUB_VAR", "some value");
+    line("env_get", GetEnvironmentVariableA("stub_var", b, 64));
+    put("env_value "); put(b); put("\n");
+    line("env_small", GetEnvironmentVariableA("STUB_VAR", b, 5));
+    line("env_wide", GetEnvironmentVariableW(L"STUB_VAR", w, 64) == 10 && w[9] == L'e' && w[10] == 0);
+    line("env_expand", ExpandEnvironmentStringsA("<%STUB_VAR%|%NONE%>", b, 64));
+    put("env_expanded "); put(b); put("\n");
+    char *all = GetEnvironmentStrings();
+    int vars = 0;
+    for (volatile char *p = all; *p; vars++) while (*p++) {}     /* (volatile: no strlen here) */
+    line("env_vars", vars);
+    SetEnvironmentVariableA("STUB_VAR", 0);
+    line("env_removed", GetEnvironmentVariableA("STUB_VAR", b, 64) == 0);
+}
+
 static volatile DWORD seen_local[2], seen_tls[2];
 static HANDLE mtx, main_dup;
 static DWORD WINAPI reuse_worker(LPVOID arg)
@@ -501,6 +555,57 @@ static void link_test(void)
     line("dialog_seen", dlg_seen);
 }
 
+/* two threads in timed waits that nothing ends, the main one asleep in a loop: each wait times out in its turn
+   (in --test runs only the first one's did) */
+static volatile LONG timeouts[2], timed_stop;
+static DWORD WINAPI timed_worker(LPVOID p)
+{
+    HANDLE never = CreateEventA(NULL, TRUE, FALSE, NULL);
+    while (!timed_stop)
+        if (WaitForSingleObject(never, 5) == WAIT_TIMEOUT) timeouts[(INT_PTR)p]++;
+    CloseHandle(never);
+    return 0;
+}
+static int timed_test(void)
+{
+    HANDLE t[2];
+    for (int k = 0; k < 2; k++) t[k] = CreateThread(NULL, 0, timed_worker, (LPVOID)(INT_PTR)k, 0, NULL);
+    for (int n = 0; n < 2000 && !(timeouts[0] && timeouts[1]); n++) Sleep(1);
+    int ok = timeouts[0] && timeouts[1];
+    timed_stop = 1;
+    /* (asked in a loop: in --test runs a wait here would never end, as only a sleeping thread lets the others' time out) */
+    for (int k = 0; k < 2; k++) {
+        for (int n = 0; n < 2000 && WaitForSingleObject(t[k], 0) != WAIT_OBJECT_0; n++) Sleep(1);
+        CloseHandle(t[k]);
+    }
+    return ok;
+}
+static int file_none(const char *pattern)       /* 1: no file has such a name */
+{
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 1;
+    FindClose(h);
+    return 0;
+}
+static void file_put(const char *name, const char *text)
+{
+    DWORD n = 0;
+    HANDLE h = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    while (text[n]) n++;
+    WriteFile(h, text, n, &n, NULL);
+    CloseHandle(h);
+}
+static char file_first(const char *name)       /* its first character, 0 when there is none */
+{
+    char b = 0;
+    DWORD n = 0;
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    ReadFile(h, &b, 1, &n, NULL);
+    CloseHandle(h);
+    return n ? b : 0;
+}
 void __stdcall start(void)
 {
     put("stub game\n");
@@ -552,6 +657,9 @@ void __stdcall start(void)
 
     put("maths "); put_hex(maths()); put("\n");
     put("mix "); put_hex(stub_mix(0x12345678u, 0xcafef00du)); put("\n");
+    line("site_hook_replaces", site_probe(5));      /* (5 + 100) + 10 + 1000 */
+    line("site_hook_goes_on", site_probe(2000));    /* 2000 + 100, then the ret */
+    env_test();
     line("setjmp_imported", setjmp_test(0));
     line("setjmp_own", setjmp_test(1));
     unsigned chain = eh_chain();
@@ -562,6 +670,10 @@ void __stdcall start(void)
     line("eh_chain_kept", eh_chain() == chain);     /* each catch left the handlers' chain as it was */
     line("eh_throw_in_catch", eh_again());
     line("eh_chain_kept_again", eh_chain() == chain);
+    eh_nest = 1;
+    line("eh_catch_in_filter", eh_seh4());
+    eh_nest = 0;
+    line("eh_chain_kept_filter", eh_chain() == chain);
     line("eh_after_throw", eh_after_throw);
     sound_test();
     miles_test();
@@ -581,6 +693,31 @@ void __stdcall start(void)
     CloseHandle(cd);
     put("cd_file "); put(buf); put("\n");
     line("cd_read_only", (GetFileAttributesA("D:\\disc.txt") & FILE_ATTRIBUTE_READONLY) != 0);
+
+    /* a path with both slashes: the file name follows the last of either */
+    line("slash_module", GetModuleHandleA("C:\\WINDOWS\\system32/kernel32.dll") == GetModuleHandleA("kernel32.dll") &&
+                         GetModuleHandleA("kernel32.dll") != NULL);
+    line("slash_loadlib", LoadLibraryA("C:\\WINDOWS\\system32/kernel32.dll") == GetModuleHandleA("kernel32.dll"));
+    WIN32_FIND_DATAA fd;
+    HANDLE ff = FindFirstFileA("D:\\sub/inn*.txt", &fd);
+    line("slash_find", ff != INVALID_HANDLE_VALUE && fd.cFileName[0] == 'i' && fd.cFileName[5] == '.');
+
+    line("timed_waits", timed_test());
+
+    /* MoveFileEx over an old file: replaced when asked, kept when not and when there is nothing to move */
+    file_put("new.tmp", "new");
+    file_put("old.tmp", "old");
+    line("move_kept", !MoveFileExA("new.tmp", "old.tmp", 0) && file_first("old.tmp") == 'o');
+    line("move_nothing", !MoveFileExA("none.tmp", "old.tmp", MOVEFILE_REPLACE_EXISTING) && file_first("old.tmp") == 'o');
+    line("move_replaced", MoveFileExA("new.tmp", "old.tmp", MOVEFILE_REPLACE_EXISTING) && file_first("old.tmp") == 'n' &&
+                          GetFileAttributesA("new.tmp") == INVALID_FILE_ATTRIBUTES);
+    CreateDirectoryA("dir.tmp", NULL);          /* (a move that can't be done: neither file is lost) */
+    line("move_failed", !MoveFileExA("old.tmp", "dir.tmp", MOVEFILE_REPLACE_EXISTING) && file_first("old.tmp") == 'n' &&
+                        !MoveFileExA("D:\\disc.txt", "dir.tmp", MOVEFILE_REPLACE_EXISTING) && file_none("dir.tmp.moving*"));
+    /* from the CD, which stays as it is: copied */
+    line("move_copied", MoveFileExA("D:\\disc.txt", "old.tmp", MOVEFILE_REPLACE_EXISTING) && file_first("old.tmp") == buf[0] &&
+                        !file_none("old.tmp*") && file_none("old.tmp.moving*"));
+    DeleteFileA("old.tmp");
 
     HANDLE h = CreateFileA("result.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD wrote = 0;

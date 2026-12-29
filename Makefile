@@ -24,6 +24,10 @@ translatortest:
 vk9sm2test:
 	tests/vk9/sm2/run.sh
 
+# the saved shaders of our Vulkan renderer: added to the file, damage noticed, two copies running
+vk9filetest:
+	tests/vk9/spvfile/run.sh
+
 # the whole chain with no game files: ZIG=<zig> SDL3=<SDL3 build> (tests/stubgame/run.sh)
 stubtest:
 	PYTHON=$(PY) tests/stubgame/run.sh
@@ -44,4 +48,4 @@ argc:
 clean:
 	rm -rf build
 
-.PHONY: selftest translatortest vk9sm2test stubtest forms padtest pacingtest argc clean
+.PHONY: selftest translatortest vk9sm2test vk9filetest stubtest forms padtest pacingtest argc clean

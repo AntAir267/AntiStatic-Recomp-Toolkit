@@ -26,7 +26,7 @@ Every key but `NAME` and `MODULES` (or `SHA256`) is optional.
 | `LONGJMP` | `[addr, ...]` | `longjmp` functions linked into the program: their jumps through a register or memory become `NONLOCAL_JUMPS`. A translated C runtime's `longjmp` is found by name; an imported one is the runtime's own. |
 | `NORETURN_IMPORTS` | `['ExitProcess', ...]` | Imported functions that never return. |
 | `NORETURN_EXPORTS` | `[(file, name), ...]` | Functions another translated module exports that never return. |
-| `NORETURN_ADDRS` | `[addr, ...]` | The program's own functions that never return (a statically linked `exit`, an error handler). |
+| `NORETURN_ADDRS` | `[addr, ...]` | The program's own functions that never return (a statically linked `exit`, an error handler). A linked-in `_CxxThrowException` is found by itself (Visual C++ 6 and 7). |
 | `INT3_CONTINUE` | `[addr, ...]` | `int3` instructions the program carries on after (debug asserts): translated as no-ops. |
 | `CODE_SECTION_POINTERS` | `True` | Also take code pointers a code section holds in its own data (relocated words no instruction holds and no switch table lists): Microsoft's runtime DLLs (MSVCR90) keep vtables and initializer tables in `.text`. Off by default; discovery reruns until nothing new. |
 | `IMPORT_ALIASES` | `{'msvcrt.dll': 'msvcr90.dll'}` or `{('d3dx9_43.dll', 'msvcrt.dll'): 'msvcr90.dll'}` | A module's imports from one DLL linked to another translated module's exports instead (every name must exist there; data imports' layouts are the port's to check). |
@@ -37,6 +37,7 @@ Every key but `NAME` and `MODULES` (or `SHA256`) is optional.
 | Key | Form | Meaning |
 | --- | --- | --- |
 | `HOOKS` | `{addr: 'name'}` | The runtime's `hook_name(c)` runs at the function's entry; it can call `F_<addr>_orig(c)` and return 1 to replace the function. The toolkit's own `test_throw` (runtime/win32/eh.c) throws a C++ `int` from the function's Nth call when `<PORT_ENV>_TEST_THROW=N` is set (`<PORT_ENV>_TEST_THROW_TYPE=wstr`: a `wchar_t*`, as Unreal Engine 3 throws): name a function called inside a try block to check that a catch goes on. |
+| `SITE_HOOKS` | `{addr: 'name'}` or `{addr: ('name', [addr, ...])}` | The port's `uint32_t site_<name>(CPU *c)` runs before the instruction at `addr`, inside its function, with the registers in `c`. It returns 0 to run the instruction, or the address to go on at: the next instruction (the one at `addr` is replaced) or a listed one, each an instruction of the same function. The flags are not passed on: use a place where they are set again before they are read. A listed place needs the same x87 stack depth. |
 | `INLINE` | `{addr: 'ftol'}` | Calls to a known runtime helper (MSVC's `_ftol`) done in place. |
 | `TABLES` | `[dict(name=, base=, entry=, count=, funcs=None, limits=[])]` | Fixed-size tables the runtime may move and enlarge: the code reads them through `reloc_<name>`, and the `limits` instructions compare against `limit_<name>`. |
 | `CONSTS` | `{name: dict(value=, insns=[...])}` | Immediate values the runtime may change (`rc_<name>`), such as a resolution. |
